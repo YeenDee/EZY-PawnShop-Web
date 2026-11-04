@@ -22,7 +22,8 @@ const ALLOWED_CONFIG_KEYS = new Set([
   'bank_acc_name',
   'system_id',
   'line_oa_id',
-  'line_webhook_url'
+  'line_webhook_url',
+  'line_forward_webhook_url'
 ]);
 
 function getCorsHeaders(request) {
@@ -142,6 +143,9 @@ export async function onRequest(context) {
         config.line_enabled = Boolean(lineTokenVal);
         if (!config.line_webhook_url) {
           config.line_webhook_url = 'https://ezy-pawnshop2006.rainbow-ocean.site/api/line-webhook';
+        }
+        if (!config.line_forward_webhook_url) {
+          config.line_forward_webhook_url = 'https://expsoon.rainbow-ocean.site/line/webhook';
         }
 
         // Only expose full LINE token & secret to authenticated Admin

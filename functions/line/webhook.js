@@ -63,6 +63,58 @@ async function sendLineReply(replyToken, channelToken, textMessage) {
   }
 }
 
+const DEFAULT_FORWARD_WEBHOOK_URL = 'https://expsoon.rainbow-ocean.site/line/webhook';
+
+async function forwardWebhook(rawBody, request, env) {
+  try {
+    // Avoid loop if forwarded or originating from self/target
+    if (request.headers.get('X-Forwarded-From') === 'EZY-PawnShop-Web') {
+      return;
+    }
+    const reqUrl = request.url || '';
+    if (reqUrl.includes('expsoon.rainbow-ocean.site')) {
+      return;
+    }
+
+    let forwardUrl = DEFAULT_FORWARD_WEBHOOK_URL;
+    if (env.LINE_FORWARD_WEBHOOK_URL) {
+      forwardUrl = String(env.LINE_FORWARD_WEBHOOK_URL).trim();
+    } else if (env.DB) {
+      try {
+        const row = await env.DB.prepare("SELECT value FROM config WHERE key = 'line_forward_webhook_url'").first();
+        if (row && row.value && String(row.value).trim()) {
+          forwardUrl = String(row.value).trim();
+        }
+      } catch (e) {}
+    }
+
+    if (!forwardUrl || !/^https?:\/\//i.test(forwardUrl)) return;
+    if (reqUrl.includes(forwardUrl.replace(/^https?:\/\//i, ''))) return;
+
+    const signature = request.headers.get('X-Line-Signature') || request.headers.get('x-line-signature') || '';
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Forwarded-From': 'EZY-PawnShop-Web'
+    };
+    if (signature) {
+      headers['X-Line-Signature'] = signature;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000); // 6s timeout
+
+    await fetch(forwardUrl, {
+      method: 'POST',
+      headers,
+      body: rawBody,
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+  } catch (err) {
+    console.warn('[LINE Forwarding Warning]:', err.message);
+  }
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
 
@@ -177,6 +229,14 @@ export async function onRequest(context) {
           headers: { 'Content-Type': 'application/json' }
         });
       }
+    }
+
+    // Forward a copy of this LINE webhook to secondary server / Local Flask 5000 (expsoon)
+    const forwardTask = forwardWebhook(rawBody, request, env);
+    if (context.waitUntil) {
+      context.waitUntil(forwardTask);
+    } else {
+      forwardTask.catch(() => {});
     }
 
     const events = Array.isArray(payload.events) ? payload.events : [];

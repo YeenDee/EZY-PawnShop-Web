@@ -38,7 +38,8 @@ const DEFAULT_CONFIG = {
   bank_acc_name: 'บจ. อีซี่ โรงรับจำนำ 2006',
   system_id: 3,
   line_oa_id: '',
-  line_webhook_url: 'https://ezy-pawnshop2006.rainbow-ocean.site/api/line-webhook'
+  line_webhook_url: 'https://ezy-pawnshop2006.rainbow-ocean.site/api/line-webhook',
+  line_forward_webhook_url: 'https://expsoon.rainbow-ocean.site/line/webhook'
 };
 
 const DEFAULT_SYNC_HISTORY = [
@@ -2949,6 +2950,10 @@ async function renderAdminSettings() {
   if (webhookEl) {
     webhookEl.value = db.config.line_webhook_url || 'https://ezy-pawnshop2006.rainbow-ocean.site/api/line-webhook';
   }
+  const forwardWebhookEl = document.getElementById('cfg-line-forward-webhook-url');
+  if (forwardWebhookEl) {
+    forwardWebhookEl.value = db.config.line_forward_webhook_url || 'https://expsoon.rainbow-ocean.site/line/webhook';
+  }
   
   // 2. Render positions table
   renderAdminPositions();
@@ -3061,10 +3066,12 @@ async function saveBankSettings() {
   const lineTokenEl = document.getElementById('cfg-edit-line-token');
   const lineSecretEl = document.getElementById('cfg-edit-line-secret');
   const lineWebhookEl = document.getElementById('cfg-line-webhook-url');
+  const lineForwardWebhookEl = document.getElementById('cfg-line-forward-webhook-url');
   const lineOaId = lineOaEl ? lineOaEl.value.trim() : '';
   const lineToken = lineTokenEl ? lineTokenEl.value.trim() : '';
   const lineSecret = lineSecretEl ? lineSecretEl.value.trim() : '';
   const lineWebhookUrl = lineWebhookEl ? lineWebhookEl.value.trim() : '';
+  const lineForwardWebhookUrl = lineForwardWebhookEl ? lineForwardWebhookEl.value.trim() : '';
   
   db.config.shop_name = shopName;
   db.config.bank_logo = logo;
@@ -3075,6 +3082,7 @@ async function saveBankSettings() {
   db.config.system_id = systemId;
   db.config.line_oa_id = lineOaId;
   db.config.line_webhook_url = lineWebhookUrl;
+  db.config.line_forward_webhook_url = lineForwardWebhookUrl;
   
   // 1. บันทึกเฉพาะข้อมูลสาธารณะลงในเครื่อง (LocalStorage) และอัปเดต UI ทันที (ไม่เก็บ Token ลับลง localStorage)
   const publicConfig = {
@@ -3086,7 +3094,8 @@ async function saveBankSettings() {
     bank_color: color,
     system_id: systemId,
     line_oa_id: lineOaId,
-    line_webhook_url: lineWebhookUrl
+    line_webhook_url: lineWebhookUrl,
+    line_forward_webhook_url: lineForwardWebhookUrl
   };
   localStorage.setItem('pawn_config', JSON.stringify(publicConfig));
   db.config.line_channel_token = lineToken;
