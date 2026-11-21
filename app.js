@@ -770,7 +770,7 @@ function enterCustomerPortal() {
   let rawId = state.currentUser.Id || '';
   let maskedId = rawId;
   if (rawId && rawId.length >= 13) {
-    maskedId = `${rawId[0]}-${rawId.substring(2,6)}-XXXXX-XX-${rawId[rawId.length-1]}`;
+    maskedId = `${rawId[0]}-${rawId.substring(1,5)}-XXXXX-XX-${rawId[rawId.length-1]}`;
   }
   document.getElementById('cust-id').innerText = maskedId;
   document.getElementById('cust-tel').innerText = state.currentUser.Tel || '-';
