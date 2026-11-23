@@ -577,7 +577,8 @@ export async function onRequest(context) {
 
           if (!bno) continue;
 
-          const bType = String(p.BillType || p.bill_type || '2');
+          const rawBType = p.BillType !== undefined && p.BillType !== null ? p.BillType : p.bill_type;
+          const bType = (rawBType !== undefined && rawBType !== null && rawBType !== '') ? String(rawBType) : '2';
           const bDate = String(p.BillDate || p.bill_date || '');
 
           payStmts.push(
@@ -632,7 +633,9 @@ export async function onRequest(context) {
               const bno   = String(p.BillNo   || p.bill_no   || '');
               const sysId = String(p.SystemID || p.system_id || '');
               const docNo = String(p.DocNo    || p.doc_no    || '');
-              const pKV = { ...p, BillType: String(p.BillType || p.bill_type || '2'), bill_type: String(p.BillType || p.bill_type || '2') };
+              const rawKVType = p.BillType !== undefined && p.BillType !== null ? p.BillType : p.bill_type;
+              const bKVType = (rawKVType !== undefined && rawKVType !== null && rawKVType !== '') ? String(rawKVType) : '2';
+              const pKV = { ...p, BillType: bKVType, bill_type: bKVType };
               delete pKV.Slip;
               delete pKV.slip;
               const idx = curPayments.findIndex(cp =>

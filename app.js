@@ -259,9 +259,15 @@ function pad(num) {
   return String(num).padStart(2, '0');
 }
 
-// Global interest calculation helper to prevent NaN values from imported/synced databases
+// Global interest calculation helper to match active customer mode calculation
 function getSafeInterest(t) {
   if (!t) return 0;
+  if (typeof calculateActiveInterest === 'function') {
+    const calc = calculateActiveInterest(t);
+    if (calc && typeof calc.interestAmount === 'number' && !isNaN(calc.interestAmount)) {
+      return calc.interestAmount;
+    }
+  }
   let val = Number(t.Totalint);
   if (isNaN(val) || val === 0) {
     const monthlyInt = Number(t.MonthInt) || (Number(t.Asstotal) * 0.015);
@@ -460,6 +466,13 @@ async function handleLogin() {
         state.authToken = userData.token;
         state.userRole = 'admin';
         state.currentUser = normalizeKeys(userData.user || {});
+        if (state.currentUser.Level === undefined && state.currentUser.level === undefined) {
+          state.currentUser.Level = 3;
+          state.currentUser.level = 3;
+        } else {
+          state.currentUser.Level = Number(state.currentUser.Level || state.currentUser.level || 1);
+          state.currentUser.level = state.currentUser.Level;
+        }
         if (loginBtn) {
           loginBtn.disabled = false;
           loginBtn.innerHTML = originalBtnText;
@@ -713,6 +726,13 @@ async function verifyOtp() {
         enterCustomerPortal();
       } else if (state.userRole === 'admin') {
         state.currentUser = normalizeKeys(data.user || state.pendingUser);
+        if (state.currentUser.Level === undefined && state.currentUser.level === undefined) {
+          state.currentUser.Level = 3;
+          state.currentUser.level = 3;
+        } else {
+          state.currentUser.Level = Number(state.currentUser.Level || state.currentUser.level || 1);
+          state.currentUser.level = state.currentUser.Level;
+        }
         state.pendingUser = null;
         await enterAdminPortal();
       }
@@ -1647,6 +1667,13 @@ async function loadUsersFromCloud() {
       const data = await res.json();
       if (data && data.success && Array.isArray(data.users)) {
         db.users = normalizeKeys(data.users);
+        if (state.currentUser && state.currentUser.UserID) {
+          const selfUser = db.users.find(u => u.UserID === state.currentUser.UserID);
+          if (selfUser && (selfUser.Level || selfUser.level)) {
+            state.currentUser.Level = Number(selfUser.Level || selfUser.level);
+            state.currentUser.level = state.currentUser.Level;
+          }
+        }
         console.log('[Users] Loaded users from Cloudflare D1 (source of truth):', db.users.length);
       }
     }
@@ -2109,11 +2136,14 @@ function renderAdminReconcile() {
     const tr = document.createElement('tr');
     
     // Status text & colors
+    const pBillType = String(p.BillType !== undefined && p.BillType !== null ? p.BillType : (p.bill_type || ''));
     let statusBadge = '';
-    if (p.BillType === '9') {
+    if (pBillType === '0') {
+      statusBadge = '<span class="ticket-badge" style="background-color: var(--primary-red); color: white;">ยกเลิก</span>';
+    } else if (pBillType === '9') {
       statusBadge = '<span class="ticket-badge badge-pending">รออนุมัติ</span>';
-    } else if (p.BillType === '2') {
-      statusBadge = '<span class="ticket-badge badge-paid" style="background-color: var(--success-green);">อนุมัติแล้ว</span>';
+    } else if (pBillType === '2') {
+      statusBadge = '<span class="ticket-badge badge-paid" style="background-color: var(--success-green); color: white;">อนุมัติแล้ว</span>';
     }
     
     // Display thumbnail of slip
@@ -2125,17 +2155,25 @@ function renderAdminReconcile() {
     const formattedDate = formatThaiDate(p.BillDate.split(' ')[0]) + ' ' + p.BillDate.split(' ')[1].substring(0, 5) + ' น.';
     const customerName = cust ? cust.Name : 'ไม่ทราบชื่อ';
     const ticketDetails = tick ? `${tick.Model} (เล่ม ${tick.BookNo} เลขที่ ${tick.DocNo})` : `เลขที่ ${p.DocNo}`;
-    const interestAmtVal = tick ? tick.Totalint : 0;
     
-    // Select checkbox enabled only for "pending" status
-    const checkboxHtml = p.BillType === '9' ? `
-      <label class="checkbox-container">
-        <input type="checkbox" name="reconcile-checkbox" value="${escapeHtml(p.SystemID)}_${escapeHtml(p.BudYear)}_${escapeHtml(p.BookNo)}_${escapeHtml(p.DocNo)}">
-        <span class="checkmark"></span>
-      </label>
-    ` : '<i class="fa-solid fa-circle-check" style="color: var(--success-green);"></i>';
+    // คำนวณดอกเบี้ยจ่ายต่อใบให้ตรงกับโหมดผู้ใช้ทั่วไป (calculateActiveInterest)
+    const tickCalc = tick ? calculateActiveInterest(tick) : { months: 0, interestAmount: 0 };
+    const interestAmtVal = tickCalc.interestAmount;
     
-    // Calculate total interest for this BillNo across all associated tickets
+    // Select checkbox: เปิดให้เลือกได้สำหรับรายการรออนุมัติ ('9') และรายการที่อนุมัติแล้ว ('2') เพื่อใช้กับปุ่มยกเลิกการอนุมัติ
+    let checkboxHtml = '';
+    if (pBillType === '0') {
+      checkboxHtml = '<i class="fa-solid fa-ban" style="color: var(--primary-red);" title="ยกเลิกแล้ว"></i>';
+    } else {
+      checkboxHtml = `
+        <label class="checkbox-container">
+          <input type="checkbox" name="reconcile-checkbox" value="${escapeHtml(p.SystemID)}_${escapeHtml(p.BudYear)}_${escapeHtml(p.BookNo)}_${escapeHtml(p.DocNo)}" data-billtype="${escapeHtml(pBillType)}">
+          <span class="checkmark"></span>
+        </label>
+      `;
+    }
+    
+    // Calculate total interest for this BillNo across all associated tickets (ตรงกับโหมดผู้ใช้ทั่วไป)
     const sameBillPays = (db.payments || []).filter(item => String(item.BillNo || item.bill_no) === String(p.BillNo || p.bill_no));
     let billTotalInterest = 0;
     sameBillPays.forEach(bp => {
@@ -2145,7 +2183,11 @@ function renderAdminReconcile() {
         Number(t.BookNo) === Number(bp.BookNo) && 
         Number(t.DocNo) === Number(bp.DocNo)
       );
-      billTotalInterest += bt ? getSafeInterest(bt) : (Number(bp.Totalint || bp.totalint || bp.Interest || 0));
+      if (bt) {
+        billTotalInterest += calculateActiveInterest(bt).interestAmount;
+      } else {
+        billTotalInterest += Number(bp.Totalint || bp.totalint || bp.Interest || 0);
+      }
     });
 
     const customerTel = cust && cust.Tel ? cust.Tel : (cust && cust.tel ? cust.tel : '-');
@@ -2173,6 +2215,24 @@ function renderAdminReconcile() {
     
     tbody.appendChild(tr);
   });
+
+  // ปรับการเปิด-ปิดปุ่ม "ยกเลิกการอนุมัติ" ตาม Level (Level 1 = OFF/Disabled, Level 2 or 3 = ON/Enabled)
+  const cancelBtn = document.getElementById('btn-reconcile-cancel');
+  const userLevel = Number((state.currentUser && state.currentUser.Level) || (state.currentUser && state.currentUser.level) || 3);
+  if (cancelBtn) {
+    if (userLevel === 1) {
+      cancelBtn.disabled = true;
+      cancelBtn.style.opacity = '0.4';
+      cancelBtn.style.cursor = 'not-allowed';
+      cancelBtn.title = 'ฟังก์ชันนี้สำหรับระดับผู้ช่วยผู้จัดการ และผู้จัดการ เท่านั้น (Level 2 or 3)';
+    } else {
+      cancelBtn.disabled = false;
+      cancelBtn.style.opacity = '1';
+      cancelBtn.style.cursor = 'pointer';
+      cancelBtn.title = 'ยกเลิกการอนุมัติรายการที่เลือก';
+    }
+  }
+
   updateSystemVersionDisplay();
 }
 
@@ -2251,8 +2311,12 @@ function showReconcileDetailModal(systemId, budYear, bookNo, docNo) {
   const itemModel = tick ? tick.Model : '-';
   const asstotal = tick ? tick.Asstotal : 0;
   const monthInt = tick ? tick.MonthInt : 0;
-  const months = tick ? tick.MonthTotal : 0;
-  const interest = tick ? tick.Totalint : 0;
+  
+  // คำนวณดอกเบี้ยจ่ายต่อใบให้ตรงกับโหมดผู้ใช้ทั่วไป (calculateActiveInterest)
+  const tickCalc = tick ? calculateActiveInterest(tick) : { months: Number(tick ? tick.MonthTotal : 0), interestAmount: Number(tick ? tick.Totalint : 0) };
+  const months = tickCalc.months;
+  const interest = tickCalc.interestAmount;
+  
   const appDateStr = tick ? formatThaiDate(tick.AppDate) : '-';
   const expDateStr = tick ? formatThaiDate(tick.ExpDate) : '-';
   const formattedDate = formatThaiDate(pay.BillDate.split(' ')[0]) + ' ' + pay.BillDate.split(' ')[1].substring(0, 5);
@@ -2283,7 +2347,7 @@ function showReconcileDetailModal(systemId, budYear, bookNo, docNo) {
       </div>
       </div>
       <div style="border-top: 1px dashed var(--border-light); padding-top: 10px; color: var(--primary-red); font-size: 15px; font-weight: 700; display: flex; justify-content: space-between;">
-        <span>ยอดดอกเบี้ยชำระรวม:</span>
+        <span>ดอกเบี้ยจ่ายต่อใบ:</span>
         <span>${interest.toLocaleString('th-TH', {minimumFractionDigits: 2})} บาท</span>
       </div>
     </div>
@@ -2305,7 +2369,10 @@ function showReconcileDetailModal(systemId, budYear, bookNo, docNo) {
   const actionsContainer = document.getElementById('reconcile-detail-actions');
   actionsContainer.innerHTML = '';
   
-  if (pay.BillType === '9') {
+  const userLevel = Number((state.currentUser && state.currentUser.Level) || (state.currentUser && state.currentUser.level) || 3);
+  const pBillType = String(pay.BillType !== undefined && pay.BillType !== null ? pay.BillType : (pay.bill_type || ''));
+
+  if (pBillType === '9') {
     // Approve Button
     const approveBtn = document.createElement('button');
     approveBtn.type = 'button';
@@ -2319,6 +2386,20 @@ function showReconcileDetailModal(systemId, budYear, bookNo, docNo) {
       closeReconcileDetailModal();
     };
     actionsContainer.appendChild(approveBtn);
+  } else if (pBillType === '2' && userLevel >= 2) {
+    // Cancel Approval Button (สำหรับ Level 2 ผู้ช่วยผู้จัดการ และ Level 3 ผู้จัดการ)
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn';
+    cancelBtn.style.backgroundColor = 'var(--primary-red)';
+    cancelBtn.style.color = '#fff';
+    cancelBtn.style.width = 'auto';
+    cancelBtn.innerHTML = '<i class="fa-solid fa-ban"></i> ยกเลิกการอนุมัติ';
+    cancelBtn.onclick = () => {
+      cancelSinglePaymentApproval(pay.SystemID, pay.BudYear, pay.BookNo, pay.DocNo);
+      closeReconcileDetailModal();
+    };
+    actionsContainer.appendChild(cancelBtn);
   }
   
   // Close Button
@@ -2408,12 +2489,30 @@ async function batchApprovePayments() {
     alert('กรุณาเลือกรายการที่ต้องการอนุมัติอย่างน้อย 1 รายการ');
     return;
   }
+
+  // กรองเฉพาะรายการที่รออนุมัติ (bill_type = '9')
+  const pendingBills = selectedBills.filter(key => {
+    const parts = key.split('_');
+    if (parts.length < 4) return false;
+    const p = db.payments.find(x => 
+      Number(x.SystemID) === Number(parts[0]) && 
+      Number(x.BudYear) === Number(parts[1]) && 
+      Number(x.BookNo) === Number(parts[2]) && 
+      Number(x.DocNo) === Number(parts[3])
+    );
+    return p && (String(p.BillType || p.bill_type || '') === '9');
+  });
+
+  if (pendingBills.length === 0) {
+    alert('ไม่พบรายการที่รอการอนุมัติในรายการที่เลือก (รายการอาจได้รับอนุมัติหรือยกเลิกไปแล้ว)');
+    return;
+  }
   
-  if (confirm(`คุณต้องการอนุมัติรายการชำระดอกเบี้ยที่เลือกทั้งหมด ${selectedBills.length} รายการ หรือไม่?`)) {
+  if (confirm(`คุณต้องการอนุมัติรายการชำระดอกเบี้ยที่เลือกทั้งหมด ${pendingBills.length} รายการ หรือไม่?`)) {
     const approvedPays = [];
     const updatedTickets = [];
 
-    selectedBills.forEach(key => {
+    pendingBills.forEach(key => {
       const parts = key.split('_');
       if (parts.length < 4) return;
       const sysId = Number(parts[0]);
@@ -2474,13 +2573,194 @@ async function batchApprovePayments() {
       console.warn('[batchApprovePayments] Cloudflare sync error:', err);
     }
     
-    alert(`อนุมัติสำเร็จเรียบร้อย ${selectedBills.length} รายการ! (อัปเดต bill_type = 2 บน Cloudflare แล้ว)`);
+    alert(`อนุมัติสำเร็จเรียบร้อย ${pendingBills.length} รายการ! (อัปเดต bill_type = 2 บน Cloudflare แล้ว)`);
     
     // Reset top check-all box
     const selectAllEl = document.getElementById('reconcile-select-all');
     if (selectAllEl) selectAllEl.checked = false;
     renderAdminReconcile();
   }
+}
+
+// Cancel a single payment approval (Rollback ticket to N and payment to bill_type=0)
+async function cancelSinglePaymentApproval(systemId, budYear, bookNo, docNo) {
+  const userLevel = Number((state.currentUser && state.currentUser.Level) || (state.currentUser && state.currentUser.level) || 3);
+  if (userLevel === 1) {
+    alert('⚠️ คุณไม่มีสิทธิ์ใช้งานฟังก์ชันนี้ (เฉพาะพนักงานระดับผู้ช่วยผู้จัดการ และผู้จัดการ เท่านั้น)');
+    return;
+  }
+  if (!confirm('คุณต้องการยกเลิกการอนุมัติรายการนี้หรือไม่?\n(ระบบจะดึงข้อมูลตั๋วกลับเป็นสถานะปกติ N และเปลี่ยนสถานะชำระเป็น "ยกเลิก")')) {
+    return;
+  }
+
+  const pay = db.payments.find(p => 
+    Number(p.SystemID) === Number(systemId) && 
+    Number(p.BudYear) === Number(budYear) && 
+    Number(p.BookNo) === Number(bookNo) && 
+    Number(p.DocNo) === Number(docNo)
+  );
+  if (!pay) return;
+
+  pay.BillType = '0'; // 0 = ยกเลิกรหัสชำระนี้
+  pay.bill_type = '0';
+
+  const ticket = db.tickets.find(t => 
+    Number(t.SystemID) === Number(systemId) && 
+    Number(t.BudYear) === Number(budYear) && 
+    Number(t.BookNo) === Number(bookNo) && 
+    Number(t.DocNo) === Number(docNo)
+  );
+  if (ticket) {
+    ticket.BillStat = 'N';
+    ticket.BillType = '';
+    ticket.BillDate = '';
+    ticket.BillNo = '';
+    ticket.bill_stat = 'N';
+    ticket.bill_type = '';
+    ticket.bill_date = '';
+    ticket.bill_no = '';
+  }
+
+  saveDBTable('payments');
+  saveDBTable('tickets');
+
+  try {
+    const payload = {
+      payments: [pay],
+      tickets: ticket ? [ticket] : [],
+      sync_time: new Date().toISOString()
+    };
+    await Promise.all([
+      authFetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }),
+      authFetch('/api/payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+    ]);
+  } catch (err) {
+    console.warn('[cancelSinglePaymentApproval] Cloudflare sync error:', err);
+  }
+
+  alert('ยกเลิกการอนุมัติรายการชำระดอกเบี้ยเรียบร้อยแล้ว!');
+  renderAdminReconcile();
+}
+
+// Batch cancel approval for checked items
+async function batchCancelApprovalPayments() {
+  const userLevel = Number((state.currentUser && state.currentUser.Level) || (state.currentUser && state.currentUser.level) || 3);
+  if (userLevel === 1) {
+    alert('⚠️ คุณไม่มีสิทธิ์ใช้งานฟังก์ชันนี้ (เฉพาะพนักงานระดับผู้ช่วยผู้จัดการ และผู้จัดการ เท่านั้น)');
+    return;
+  }
+
+  const checkboxes = document.getElementsByName('reconcile-checkbox');
+  const selectedKeys = [];
+  checkboxes.forEach(cb => {
+    if (cb.checked) selectedKeys.push(cb.value);
+  });
+
+  if (selectedKeys.length === 0) {
+    alert('กรุณาเลือกรายการที่ต้องการยกเลิกการอนุมัติอย่างน้อย 1 รายการ');
+    return;
+  }
+
+  const validKeys = selectedKeys.filter(key => {
+    const parts = key.split('_');
+    if (parts.length < 4) return false;
+    const p = db.payments.find(x => 
+      Number(x.SystemID) === Number(parts[0]) && 
+      Number(x.BudYear) === Number(parts[1]) && 
+      Number(x.BookNo) === Number(parts[2]) && 
+      Number(x.DocNo) === Number(parts[3])
+    );
+    return p && String(p.BillType || p.bill_type || '') !== '0';
+  });
+
+  if (validKeys.length === 0) {
+    alert('รายการที่เลือกได้รับการยกเลิกไปแล้ว');
+    return;
+  }
+
+  if (!confirm(`คุณต้องการยกเลิกการอนุมัติรายการที่เลือกทั้งหมด ${validKeys.length} รายการ หรือไม่?\n(ระบบจะดึงข้อมูลตั๋วกลับเป็นสถานะปกติ N และเปลี่ยนสถานะชำระเป็น "ยกเลิก")`)) {
+    return;
+  }
+
+  const cancelledPays = [];
+  const updatedTickets = [];
+
+  validKeys.forEach(key => {
+    const parts = key.split('_');
+    const sysId = Number(parts[0]);
+    const budYear = Number(parts[1]);
+    const bookNo = Number(parts[2]);
+    const docNo = Number(parts[3]);
+
+    const pay = db.payments.find(p => 
+      Number(p.SystemID) === sysId && 
+      Number(p.BudYear) === budYear && 
+      Number(p.BookNo) === bookNo && 
+      Number(p.DocNo) === docNo
+    );
+    if (pay) {
+      pay.BillType = '0'; // 0 = ยกเลิกรหัสชำระนี้
+      pay.bill_type = '0';
+      cancelledPays.push(pay);
+
+      const ticket = db.tickets.find(t => 
+        Number(t.SystemID) === sysId && 
+        Number(t.BudYear) === budYear && 
+        Number(t.BookNo) === bookNo && 
+        Number(t.DocNo) === docNo
+      );
+      if (ticket) {
+        ticket.BillStat = 'N';
+        ticket.BillType = '';
+        ticket.BillDate = '';
+        ticket.BillNo = '';
+        ticket.bill_stat = 'N';
+        ticket.bill_type = '';
+        ticket.bill_date = '';
+        ticket.bill_no = '';
+        updatedTickets.push(ticket);
+      }
+    }
+  });
+
+  saveDBTable('payments');
+  saveDBTable('tickets');
+
+  try {
+    const payload = {
+      payments: cancelledPays,
+      tickets: updatedTickets,
+      sync_time: new Date().toISOString()
+    };
+    await Promise.all([
+      authFetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }),
+      authFetch('/api/payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+    ]);
+  } catch (err) {
+    console.warn('[batchCancelApprovalPayments] Cloudflare sync error:', err);
+  }
+
+  alert(`ยกเลิกการอนุมัติสำเร็จเรียบร้อย ${validKeys.length} รายการ!\n(อัปเดต tickets เป็น bill_stat='N' และ payments bill_type=0 เรียบร้อยแล้ว)`);
+
+  const selectAllEl = document.getElementById('reconcile-select-all');
+  if (selectAllEl) selectAllEl.checked = false;
+  renderAdminReconcile();
 }
 
 function renderAdminReport() {
@@ -2532,8 +2812,8 @@ function renderAdminReport() {
     }
   }
   
-  // Show payments: both approved (2) and pending (9)
-  let approved = db.payments.filter(p => p.BillType === '2' || p.BillType === '9' || p.bill_type === '2' || p.bill_type === '9');
+  // Show payments: approved (2), pending (9), and cancelled (0)
+  let approved = db.payments.filter(p => p.BillType === '2' || p.BillType === '9' || p.BillType === '0' || p.bill_type === '2' || p.bill_type === '9' || p.bill_type === '0');
   if (systemIdVal !== 'all') {
     approved = approved.filter(p => Number(p.SystemID) === Number(systemIdVal));
   }
@@ -2575,10 +2855,11 @@ function renderAdminReport() {
   const tsEl = document.getElementById('print-timestamp-val-header');
   if (tsEl) tsEl.innerText = printTS;
   
-  // Calculate and render Grand Total
-  let grandCount = approved.length;
+  // Calculate and render Grand Total (ข้ามรายการที่ยกเลิก ไม่นำมารวม)
+  const activeApproved = approved.filter(p => String(p.BillType || p.bill_type || '') !== '0');
+  let grandCount = activeApproved.length;
   let grandInterest = 0;
-  approved.forEach(p => {
+  activeApproved.forEach(p => {
     const tick = db.tickets.find(t => 
       Number(t.SystemID) === Number(p.SystemID) && 
       Number(t.BudYear) === Number(p.BudYear) && 
@@ -2586,7 +2867,7 @@ function renderAdminReport() {
       Number(t.DocNo) === Number(p.DocNo)
     );
     if (tick) {
-      grandInterest += getSafeInterest(tick);
+      grandInterest += calculateActiveInterest(tick).interestAmount;
     }
   });
 
@@ -2687,12 +2968,30 @@ function renderAdminReport() {
     const appDateFormatted = formatThaiDate(p.BillDate.split(' ')[0]) + ' ' + p.BillDate.split(' ')[1].substring(0, 5);
     const model = tick ? tick.Model : '-';
     const asstotal = tick ? tick.Asstotal : 0;
-    const interest = getSafeInterest(tick);
     
-    dailyInterest += interest;
-    dailyCount++;
-    monthlyInterest += interest;
-    monthlyCount++;
+    // คำนวณดอกเบี้ยให้ตรงกับโหมดผู้ใช้ทั่วไป (calculateActiveInterest)
+    const tickCalc = tick ? calculateActiveInterest(tick) : { months: 0, interestAmount: 0 };
+    const interest = tickCalc.interestAmount;
+    
+    const pBillType = String(p.BillType !== undefined && p.BillType !== null ? p.BillType : (p.bill_type || ''));
+    const isCancelled = pBillType === '0';
+    const isApproved = pBillType === '2';
+
+    if (!isCancelled) {
+      dailyInterest += interest;
+      dailyCount++;
+      monthlyInterest += interest;
+      monthlyCount++;
+    }
+    
+    let statusBadgeHtml = '';
+    if (isCancelled) {
+      statusBadgeHtml = '<span class="ticket-badge" style="background-color: var(--primary-red); color: #fff; padding: 4px 8px; border-radius: 4px; display: inline-block;">ยกเลิก</span>';
+    } else if (isApproved) {
+      statusBadgeHtml = '<span class="ticket-badge badge-paid" style="background-color: var(--success-green); padding: 4px 8px; border-radius: 4px; display: inline-block;">อนุมัติแล้ว</span>';
+    } else {
+      statusBadgeHtml = '<span class="ticket-badge badge-pending" style="background-color: var(--accent-gold); color: #fff; padding: 4px 8px; border-radius: 4px; display: inline-block;">รอการตรวจสอบ</span>';
+    }
     
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -2704,7 +3003,7 @@ function renderAdminReport() {
       <td class="number" style="text-align: right;">${asstotal.toLocaleString('th-TH')}</td>
       <td class="number" style="text-align: right; font-weight: 700; color: var(--primary-red);">${interest.toLocaleString('th-TH', {minimumFractionDigits:2})}</td>
       <td style="text-align: left;">
-        ${(p.BillType === '2' || p.bill_type === '2') ? '<span class="ticket-badge badge-paid" style="background-color: var(--success-green); padding: 4px 8px; border-radius: 4px; display: inline-block;">อนุมัติแล้ว</span>' : '<span class="ticket-badge badge-pending" style="background-color: var(--accent-gold); color: #fff; padding: 4px 8px; border-radius: 4px; display: inline-block;">รอการตรวจสอบ</span>'}
+        ${statusBadgeHtml}
       </td>
     `;
     tbody.appendChild(tr);
@@ -2751,9 +3050,17 @@ async function renderAdminUsers() {
   if (!tbody) return;
   tbody.innerHTML = '';
   
+  const levelNames = {
+    1: '1 - พนักงานทั่วไป',
+    2: '2 - พนักงานผู้ช่วยผู้จัดการ',
+    3: '3 - ผู้จัดการ'
+  };
+
   db.users.forEach(u => {
     const tr = document.createElement('tr');
     const safeUserId = escapeHtml(u.UserID);
+    const uLevel = Number(u.Level !== undefined && u.Level !== null ? u.Level : (u.level || 1));
+    const levelDisplay = levelNames[uLevel] || String(uLevel);
     
     // Disable delete on current user to prevent self-deletion
     const isSelf = u.UserID === state.currentUser.UserID;
@@ -2765,6 +3072,7 @@ async function renderAdminUsers() {
       <td style="font-weight: 600;" class="number">${safeUserId}</td>
       <td>${escapeHtml(u.Name)}</td>
       <td>${escapeHtml(u.Position)}</td>
+      <td><span style="font-size: 13px; font-weight: 600; color: var(--primary-red);">${escapeHtml(levelDisplay)}</span></td>
       <td><span class="ticket-badge badge-paid" style="background-color: var(--primary-red-light); color: var(--primary-red);">Active</span></td>
       <td style="text-align: center; display: flex; gap: 4px; justify-content: center;">
         <button type="button" class="btn btn-secondary" style="width: auto; padding: 6px 10px; font-size: 12px; border-radius: 6px;" onclick="openEditUserModal('${safeUserId}')">
@@ -2805,6 +3113,9 @@ function openAddUserModal() {
   
   populatePositionsDropdown(db.positions[0] || 'ผู้จัดการ');
   
+  const levelSelect = document.getElementById('user-crud-level');
+  if (levelSelect) levelSelect.value = '1';
+  
   document.getElementById('user-crud-modal').classList.add('active');
 }
 
@@ -2826,6 +3137,9 @@ function openEditUserModal(userId) {
   
   populatePositionsDropdown(user.Position);
   
+  const levelSelect = document.getElementById('user-crud-level');
+  if (levelSelect) levelSelect.value = String(user.Level !== undefined && user.Level !== null ? user.Level : (user.level || 1));
+  
   document.getElementById('user-crud-modal').classList.add('active');
 }
 
@@ -2839,6 +3153,7 @@ function saveUserCrud() {
   const name = document.getElementById('user-crud-name').value.trim();
   const pass = document.getElementById('user-crud-pass').value.trim();
   const pos = document.getElementById('user-crud-pos').value;
+  const levelVal = parseInt(document.getElementById('user-crud-level').value, 10) || 1;
   
   if (mode === 'add') {
     if (!pass) {
@@ -2851,18 +3166,20 @@ function saveUserCrud() {
       return;
     }
     
-    db.users.push({ UserID: userId, Name: name, Position: pos });
+    db.users.push({ UserID: userId, Name: name, Position: pos, Level: levelVal, level: levelVal });
   } else {
     const oldId = document.getElementById('user-crud-old-id').value;
     const user = db.users.find(u => u.UserID === oldId);
     if (user) {
       user.Name = name;
       user.Position = pos;
+      user.Level = levelVal;
+      user.level = levelVal;
     }
   }
 
   // Sync ขึ้น Cloudflare D1 (/api/users) ซึ่งจะทำการ Hash รหัสผ่านด้วย PBKDF2
-  const userToSave = { UserID: userId, Password: pass, Name: name, Position: pos };
+  const userToSave = { UserID: userId, Password: pass, Name: name, Position: pos, Level: levelVal, level: levelVal };
   authFetch('/api/users', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -3491,6 +3808,31 @@ async function runCloudSync() {
     // แล้วอัปโหลดตรงขึ้น Cloudflare D1
     if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังอ่าน MySQL (S:\\...\\Pawnshop) และอัปโหลดขึ้น Cloudflare...';
     
+    // แสดง popup การทำงานระหว่างโหลดข้อมูลตามข้อกำหนด ( format: ' ชื่อแฟ้ม  :  ข้อมูลที่ต้องโหลดทั้งหมด / ข้อมูลที่โหลดสำเร็จแล้ว ' )
+    const modal = document.getElementById('sync-progress-modal');
+    const displayEl = document.getElementById('sync-progress-display');
+    const barEl = document.getElementById('sync-progress-bar');
+    if (modal) modal.classList.add('active');
+    if (displayEl) displayEl.innerText = ' กำลังเตรียมข้อมูลสำหรับอัปเดต... ';
+    if (barEl) barEl.style.width = '2%';
+
+    let pollTimer = setInterval(async () => {
+      try {
+        const pRes = await authFetch(`${localUrl}/api/sync-progress?t=` + Date.now());
+        if (pRes.ok) {
+          const prog = await pRes.json();
+          if (prog && prog.table && prog.total > 0) {
+            const tableLabel = (prog.table === 'customer' || prog.table === 'customers') ? 'customer' : 'tickets';
+            const totalFmt = (Number(prog.total) || 0).toLocaleString();
+            const loadedFmt = (Number(prog.loaded) || 0).toLocaleString();
+            if (displayEl) displayEl.innerText = ` ${tableLabel}  :  ${totalFmt} / ${loadedFmt} `;
+            const pct = Math.min(100, Math.round(((prog.loaded || 0) / (prog.total || 1)) * 100));
+            if (barEl) barEl.style.width = `${pct}%`;
+          }
+        }
+      } catch (pollErr) {}
+    }, 300);
+
     let syncResData = null;
     try {
       const syncRes = await authFetch(`${localUrl}/api/sync`, {
@@ -3505,6 +3847,8 @@ async function runCloudSync() {
       }
     } catch (postErr) {
       throw new Error(`เกิดข้อผิดพลาดในการสั่งซิงค์: ${postErr.message}`);
+    } finally {
+      if (pollTimer) clearInterval(pollTimer);
     }
 
     if (!syncResData || !syncResData.success) {
@@ -3573,6 +3917,8 @@ async function runCloudSync() {
     console.error(error);
     alert('เกิดข้อผิดพลาดในการซิงค์ข้อมูล: ' + error.message);
   } finally {
+    const modal = document.getElementById('sync-progress-modal');
+    if (modal) modal.classList.remove('active');
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = oldText;

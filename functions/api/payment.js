@@ -252,8 +252,12 @@ export async function onRequest(context) {
             const slipUrl = await processSlip(p, bno);
             if (slipUrl) slipUrls[bno] = slipUrl;
 
-            // ป้องกันการปลอมสถานะ: ลูกค้าส่งได้เฉพาะ '9' (รอตรวจสอบ) เท่านั้น! เฉพาะ Admin จึงตั้งเป็น '2' ได้
-            const bType = isAdmin ? String(p.BillType || p.bill_type || '2') : '9';
+            // ป้องกันการปลอมสถานะ: ลูกค้าส่งได้เฉพาะ '9' (รอตรวจสอบ) เท่านั้น! เฉพาะ Admin จึงตั้งเป็น '2' หรือ '0' (ยกเลิก) ได้
+            let bType = '9';
+            if (isAdmin) {
+              const rawType = p.BillType !== undefined && p.BillType !== null ? p.BillType : p.bill_type;
+              bType = (rawType !== undefined && rawType !== null && rawType !== '') ? String(rawType) : '2';
+            }
             const ownerId = isAdmin ? String(p.Id || p.id || '') : String(authUser.sub || p.Id || p.id || '');
 
             payStmts.push(
@@ -280,16 +284,16 @@ export async function onRequest(context) {
 
           for (const t of tickets) {
             if (!t.DocNo && !t.doc_no) continue;
-            const bno = String(t.BillNo || t.bill_no || mainBillNo).replace(/[^a-zA-Z0-9_-]/g, '');
-            const bdate = String(t.BillDate || t.bill_date || payments[0].BillDate || payments[0].bill_date || '');
+            const bno = (t.BillNo !== undefined && t.BillNo !== null) ? String(t.BillNo).replace(/[^a-zA-Z0-9_-]/g, '') : ((t.bill_no !== undefined && t.bill_no !== null) ? String(t.bill_no).replace(/[^a-zA-Z0-9_-]/g, '') : mainBillNo);
+            const bdate = (t.BillDate !== undefined && t.BillDate !== null) ? String(t.BillDate) : ((t.bill_date !== undefined && t.bill_date !== null) ? String(t.bill_date) : '');
             const sysId = String(t.SystemID || t.system_id || '');
             const budYr = String(t.BudYear || t.bud_year || '');
             const bookNo = String(t.BookNo || t.book_no || '');
             const docNo = String(t.DocNo || t.doc_no || '');
 
             // ป้องกันการปลอมสถานะตั๋ว: ลูกค้าตั้งได้เฉพาะ '9' (รอตรวจสอบ) เท่านั้น
-            const tBillStat = isAdmin ? String(t.BillStat || t.bill_stat || 'I') : '9';
-            const tBillType = isAdmin ? String(t.BillType || t.bill_type || '2') : '9';
+            const tBillStat = isAdmin ? (t.BillStat !== undefined && t.BillStat !== null ? String(t.BillStat) : (t.bill_stat !== undefined && t.bill_stat !== null ? String(t.bill_stat) : 'I')) : '9';
+            const tBillType = isAdmin ? (t.BillType !== undefined && t.BillType !== null ? String(t.BillType) : (t.bill_type !== undefined && t.bill_type !== null ? String(t.bill_type) : '2')) : '9';
 
             if (isAdmin) {
               payStmts.push(

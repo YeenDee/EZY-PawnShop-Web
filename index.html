@@ -49,7 +49,7 @@
       <div class="login-logo-container">
         <img src="Logo.ico" alt="EZY Pawnshop Logo">
         <h2>EZY PAWNSHOP 2006</h2>
-        <p>WEB APPLICATION PORTAL Version 1.71</p>
+        <p>WEB APPLICATION PORTAL Version 1.72</p>
       </div>
       
       <form id="login-form" onsubmit="event.preventDefault(); handleLogin();">
@@ -506,6 +506,9 @@
               <button type="button" class="btn btn-secondary" id="btn-reconcile-refresh" onclick="refreshAdminReconcile()" style="width: auto; padding: 10px 16px; font-size: 14px;">
                 <i class="fa-solid fa-rotate"></i> รีเฟรชข้อมูล (Refresh)
               </button>
+              <button type="button" class="btn" id="btn-reconcile-cancel" onclick="batchCancelApprovalPayments()" style="width: auto; padding: 10px 16px; font-size: 14px; background: var(--primary-red); color: #ffffff; box-shadow: none;">
+                <i class="fa-solid fa-ban"></i> ยกเลิกการอนุมัติ
+              </button>
               <button class="btn btn-primary" style="width: auto; padding: 10px 16px; font-size: 14px; background: var(--success-green); box-shadow: none;" onclick="batchApprovePayments(true)">
                 <i class="fa-solid fa-check"></i> อนุมัติรายการที่เลือกทั้งหมด
               </button>
@@ -527,7 +530,7 @@
                   <th>วันที่ชำระเงิน</th>
                   <th>ตั๋วจำนำ</th>
                   <th>สลิปโอนเงิน</th>
-                  <th style="text-align: right;">จำนวนดอกเบี้ย</th>
+                  <th style="text-align: right;">ดอกเบี้ยจ่าย</th>
                   <th style="text-align: right;">ยอดรวมดอกเบี้ย</th>
                   <th>สถานะ</th>
                   <th style="text-align: center;">ดูรายละเอียด</th>
@@ -708,6 +711,7 @@
                     <th>รหัสพนักงาน (UserID)</th>
                     <th>ชื่อ - นามสกุล</th>
                     <th>ตำแหน่ง</th>
+                    <th>ระดับสิทธิ์ (Level)</th>
                     <th>สถานะบัญชี</th>
                     <th style="text-align: center; width: 120px;">จัดการ</th>
                   </tr>
@@ -1031,6 +1035,14 @@
               <!-- Loaded dynamically from positions database -->
             </select>
           </div>
+          <div class="form-group">
+            <label for="user-crud-level">ระดับสิทธิ์การใช้งาน (Level)</label>
+            <select id="user-crud-level" class="input-field" style="padding: 10px 16px; height: 48px;">
+              <option value="1">1 - พนักงานทั่วไป</option>
+              <option value="2">2 - พนักงานผู้ช่วยผู้จัดการ</option>
+              <option value="3">3 - ผู้จัดการ</option>
+            </select>
+          </div>
           
           <div style="display: flex; gap: 12px; margin-top: 24px; justify-content: flex-end;">
             <button type="button" class="btn btn-secondary" style="width: auto; padding: 10px 20px;" onclick="closeUserCrudModal()">ยกเลิก</button>
@@ -1064,9 +1076,29 @@
       </div>
     </div>
 
+    <!-- ==================== 10. CLOUD SYNC PROGRESS MODAL ==================== -->
+    <div id="sync-progress-modal" class="modal-overlay">
+      <div class="modal-content" style="max-width: 480px; text-align: center; padding: 32px 24px; border-radius: var(--radius-lg);">
+        <div style="font-size: 40px; color: var(--primary-red); margin-bottom: 16px;">
+          <i class="fa-solid fa-cloud-arrow-up fa-bounce"></i>
+        </div>
+        <h3 style="font-size: 18px; font-weight: 700; margin-bottom: 8px; color: var(--primary-red);">กำลังอัปเดตข้อมูลขึ้นระบบ Cloud</h3>
+        <p style="font-size: 13px; color: var(--text-medium); margin-bottom: 20px;">กรุณารอสักครู่ ระบบกำลังถ่ายโอนข้อมูล...</p>
+        
+        <div id="sync-progress-display" style="font-family: monospace; font-size: 16px; font-weight: 700; color: var(--primary-red); background: var(--bg-light); padding: 14px 18px; border-radius: var(--radius-sm); border: 1.5px solid var(--border-light); margin-bottom: 16px; min-height: 52px; display: flex; align-items: center; justify-content: center; letter-spacing: 0.5px;">
+          กำลังเตรียมข้อมูล...
+        </div>
+        
+        <div style="width: 100%; background: #e5e7eb; border-radius: 999px; height: 10px; overflow: hidden; margin-bottom: 14px;">
+          <div id="sync-progress-bar" style="background: linear-gradient(90deg, var(--primary-red), #e63946); height: 100%; width: 0%; transition: width 0.3s ease;"></div>
+        </div>
+        <p id="sync-progress-subtext" style="font-size: 12px; color: var(--text-light); margin-bottom: 0;">กรุณาอย่าปิดหรือรีเฟรชหน้าต่างนี้จนกว่าการทำงานจะเสร็จสมบูรณ์</p>
+      </div>
+    </div>
+
   </div>
 
   <!-- JavaScript Logics -->
-  <script src="app.js?v=171"></script>
+  <script src="app.js?v=172"></script>
 </body>
 </html>

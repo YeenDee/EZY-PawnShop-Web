@@ -101,6 +101,15 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
                 "sys_gov": get_sys_gov()
             }, ensure_ascii=False).encode('utf-8'))
             return
+        elif parsed_path in ('/api/sync/progress', '/api/sync-progress'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.end_headers()
+            progress_data = getattr(db_sync, 'SYNC_PROGRESS', {
+                "active": False, "table": "", "total": 0, "loaded": 0, "done": False, "error": None
+            })
+            self.wfile.write(json.dumps(progress_data, ensure_ascii=False).encode('utf-8'))
+            return
         elif parsed_path == '/api/sync':
             if not self._check_csrf_or_origin():
                 self.send_response(403)

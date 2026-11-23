@@ -259,10 +259,19 @@ def upload_to_cloudflare_kv(key, data_str):
 
     return False, "KV upload failed"
 
+SYNC_PROGRESS = {
+    "active": False,
+    "table": "",
+    "total": 0,
+    "loaded": 0,
+    "done": False,
+    "error": None
+}
 
 def upload_chunked_to_pages(customers_data, tickets_data, payments_data=None, clear_tables=True):
     """ส่งข้อมูลแบบ chunk เล็กๆ ผ่าน POST /api/sync ไปยัง Pages Function โดยตรง
     แต่ละ chunk มีขนาดไม่เกิน 100 records เพื่อไม่ให้โดน Cloudflare WAF/body size limit"""
+    global SYNC_PROGRESS
     if payments_data is None:
         payments_data = []
         
@@ -293,6 +302,8 @@ def upload_chunked_to_pages(customers_data, tickets_data, payments_data=None, cl
     
     if not working_ep:
         print("[!] ไม่สามารถเชื่อมต่อ Pages Function ได้ทุก endpoint")
+        SYNC_PROGRESS["error"] = "Cannot connect to Pages Function"
+        SYNC_PROGRESS["active"] = False
         return False
     
     def post_chunk(payload_dict):
@@ -307,6 +318,13 @@ def upload_chunked_to_pages(customers_data, tickets_data, payments_data=None, cl
     is_first_chunk = clear_tables
     
     # ส่ง Customers ทีละ chunk
+    SYNC_PROGRESS["active"] = True
+    SYNC_PROGRESS["table"] = "customer"
+    SYNC_PROGRESS["total"] = len(customers_data)
+    SYNC_PROGRESS["loaded"] = 0
+    SYNC_PROGRESS["done"] = False
+    SYNC_PROGRESS["error"] = None
+
     for i in range(0, max(1, len(customers_data)), CHUNK_SIZE):
         chunk = customers_data[i:i+CHUNK_SIZE]
         if not chunk:
@@ -321,12 +339,20 @@ def upload_chunked_to_pages(customers_data, tickets_data, payments_data=None, cl
             })
             is_first_chunk = False
             total_sent += len(chunk)
-            print(f"    ลูกค้า {min(i+CHUNK_SIZE, len(customers_data)):,}/{len(customers_data):,} ({total_sent:,}/{total_items:,})")
+            loaded_count = min(i+CHUNK_SIZE, len(customers_data))
+            SYNC_PROGRESS["loaded"] = loaded_count
+            print(f"    ลูกค้า {loaded_count:,}/{len(customers_data):,} ({total_sent:,}/{total_items:,})")
         except Exception as e:
             print(f"    [!] chunk ลูกค้า {i}-{i+CHUNK_SIZE} error: {e}")
+            SYNC_PROGRESS["error"] = str(e)
+            SYNC_PROGRESS["active"] = False
             return False
     
     # ส่ง Tickets ทีละ chunk
+    SYNC_PROGRESS["table"] = "tickets"
+    SYNC_PROGRESS["total"] = len(tickets_data)
+    SYNC_PROGRESS["loaded"] = 0
+
     for i in range(0, max(1, len(tickets_data)), CHUNK_SIZE):
         chunk = tickets_data[i:i+CHUNK_SIZE]
         if not chunk:
@@ -341,22 +367,37 @@ def upload_chunked_to_pages(customers_data, tickets_data, payments_data=None, cl
             })
             is_first_chunk = False
             total_sent += len(chunk)
-            print(f"    ตั๋วจำนำ {min(i+CHUNK_SIZE, len(tickets_data)):,}/{len(tickets_data):,} ({total_sent:,}/{total_items:,})")
+            loaded_count = min(i+CHUNK_SIZE, len(tickets_data))
+            SYNC_PROGRESS["loaded"] = loaded_count
+            print(f"    ตั๋วจำนำ {loaded_count:,}/{len(tickets_data):,} ({total_sent:,}/{total_items:,})")
         except Exception as e:
             print(f"    [!] chunk ตั๋ว {i}-{i+CHUNK_SIZE} error: {e}")
+            SYNC_PROGRESS["error"] = str(e)
+            SYNC_PROGRESS["active"] = False
             return False
     
     # ส่ง Payments ทีละ chunk (ถ้ามี)
     if payments_data:
+        SYNC_PROGRESS["table"] = "payments"
+        SYNC_PROGRESS["total"] = len(payments_data)
+        SYNC_PROGRESS["loaded"] = 0
         for i in range(0, len(payments_data), CHUNK_SIZE):
             chunk = payments_data[i:i+CHUNK_SIZE]
             try:
                 post_chunk({"customers": [], "tickets": [], "payments": chunk, "sync_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
                 total_sent += len(chunk)
-                print(f"    การชำระ {min(i+CHUNK_SIZE, len(payments_data)):,}/{len(payments_data):,} ({total_sent:,}/{total_items:,})")
+                loaded_count = min(i+CHUNK_SIZE, len(payments_data))
+                SYNC_PROGRESS["loaded"] = loaded_count
+                print(f"    การชำระ {loaded_count:,}/{len(payments_data):,} ({total_sent:,}/{total_items:,})")
             except Exception as e:
                 print(f"    [!] chunk ชำระ {i}-{i+CHUNK_SIZE} error: {e}")
+                SYNC_PROGRESS["error"] = str(e)
+                SYNC_PROGRESS["active"] = False
                 return False
+    
+    SYNC_PROGRESS["done"] = True
+    SYNC_PROGRESS["active"] = False
+    return True
     
     return True
 

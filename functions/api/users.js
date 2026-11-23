@@ -174,16 +174,22 @@ export async function onRequest(context) {
         user_id   TEXT PRIMARY KEY,
         password  TEXT,
         name      TEXT,
-        position  TEXT
+        position  TEXT,
+        level     INTEGER DEFAULT 1
       )
     `).run();
+
+    // Ensure level column exists in existing tables
+    try {
+      await env.DB.prepare(`ALTER TABLE users ADD COLUMN level INTEGER DEFAULT 1`).run();
+    } catch (eCol) {}
 
     const countRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM users`).first();
     if (!countRow || Number(countRow.cnt) === 0) {
       const defaultHash = await hashPassword('admin123');
       await env.DB.prepare(
-        `INSERT OR IGNORE INTO users (user_id, password, name, position) VALUES (?, ?, ?, ?)`
-      ).bind('admin', defaultHash, 'ผู้จัดการ ชัยชนะ', 'ผู้จัดการ').run();
+        `INSERT OR IGNORE INTO users (user_id, password, name, position, level) VALUES (?, ?, ?, ?, ?)`
+      ).bind('admin', defaultHash, 'ผู้จัดการ ชัยชนะ', 'ผู้จัดการ', 3).run();
     }
   } catch (e) {
     console.error('[users] CREATE/SEED TABLE error:', e);
@@ -200,7 +206,7 @@ export async function onRequest(context) {
 
     try {
       const { results } = await env.DB.prepare(
-        `SELECT user_id AS UserID, name AS Name, position AS Position FROM users ORDER BY user_id`
+        `SELECT user_id AS UserID, name AS Name, position AS Position, COALESCE(level, 1) AS Level FROM users ORDER BY user_id`
       ).all();
       return new Response(JSON.stringify({ success: true, users: results || [] }), {
         headers: { 'Content-Type': 'application/json', ...corsHeaders }
@@ -230,7 +236,7 @@ export async function onRequest(context) {
         }
 
         const { results } = await env.DB.prepare(
-          `SELECT user_id AS UserID, password AS Password, name AS Name, position AS Position
+          `SELECT user_id AS UserID, password AS Password, name AS Name, position AS Position, COALESCE(level, 1) AS Level
            FROM users WHERE replace(user_id, '-', '') = ?`
         ).bind(userId).all();
 
@@ -245,11 +251,13 @@ export async function onRequest(context) {
                 .bind(upgradedHash, matchedUser.UserID).run();
             }
 
+            const userLevel = Number(matchedUser.Level || 1);
             const secret = await getSystemSecret(env);
             const sessionToken = await signToken({
               sub: matchedUser.UserID,
               name: matchedUser.Name,
               position: matchedUser.Position,
+              level: userLevel,
               role: 'admin',
               exp: Date.now() + 12 * 60 * 60 * 1000 // อายุเซสชันแอดมิน 12 ชั่วโมง
             }, secret);
@@ -261,7 +269,8 @@ export async function onRequest(context) {
               user: {
                 UserID: matchedUser.UserID,
                 Name: matchedUser.Name,
-                Position: matchedUser.Position
+                Position: matchedUser.Position,
+                Level: userLevel
               }
             }), {
               headers: { 'Content-Type': 'application/json', ...corsHeaders }
@@ -294,10 +303,12 @@ export async function onRequest(context) {
           });
         }
 
+        const userLevel = Number(payload.level || 1);
         const sessionToken = await signToken({
           sub: payload.sub,
           name: payload.name,
           position: payload.position,
+          level: userLevel,
           role: 'admin',
           exp: Date.now() + 12 * 60 * 60 * 1000 // อายุเซสชัน 12 ชั่วโมง
         }, secret);
@@ -308,7 +319,8 @@ export async function onRequest(context) {
           user: {
             UserID: payload.sub,
             Name: payload.name,
-            Position: payload.position
+            Position: payload.position,
+            Level: userLevel
           }
         }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
@@ -338,25 +350,27 @@ export async function onRequest(context) {
           const rawPass  = String(u.Password || u.password  || '').trim();
           const name     = String(u.Name     || u.name      || '').trim();
           const position = String(u.Position || u.position  || '').trim();
+          const levelVal = parseInt(u.Level  || u.level     || 1, 10) || 1;
           if (!userId) continue;
 
           if (rawPass) {
             const hashedPass = rawPass.startsWith('pbkdf2$') ? rawPass : await hashPassword(rawPass);
             stmts.push(
               env.DB.prepare(
-                `INSERT INTO users (user_id, password, name, position) VALUES (?, ?, ?, ?)
+                `INSERT INTO users (user_id, password, name, position, level) VALUES (?, ?, ?, ?, ?)
                  ON CONFLICT(user_id) DO UPDATE SET
                    password = excluded.password,
                    name     = excluded.name,
-                   position = excluded.position`
-              ).bind(userId, hashedPass, name, position)
+                   position = excluded.position,
+                   level    = excluded.level`
+              ).bind(userId, hashedPass, name, position, levelVal)
             );
           } else {
-            // กรณีแก้ไขชื่อหรือตำแหน่งโดยไม่ได้กรอกรหัสผ่านใหม่ ให้คงรหัสผ่านเดิมไว้
+            // กรณีแก้ไขชื่อ ตำแหน่ง หรือ level โดยไม่ได้กรอกรหัสผ่านใหม่ ให้คงรหัสผ่านเดิมไว้
             stmts.push(
               env.DB.prepare(
-                `UPDATE users SET name = ?, position = ? WHERE user_id = ?`
-              ).bind(name, position, userId)
+                `UPDATE users SET name = ?, position = ?, level = ? WHERE user_id = ?`
+              ).bind(name, position, levelVal, userId)
             );
           }
         }
