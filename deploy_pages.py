@@ -27,6 +27,7 @@ except Exception:
 
 # ไฟล์ที่ต้อง deploy ขึ้น Cloudflare Pages (ห้ามนำไฟล์ความลับหรือฐานข้อมูลขึ้น Static CDN)
 UPLOAD_FILES = [
+    ('_headers',                          '/_headers'),
     ('index.html',                        '/index.html'),
     ('app.js',                            '/app.js'),
     ('app.css',                           '/app.css'),
