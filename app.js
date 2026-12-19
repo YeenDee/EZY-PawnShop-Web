@@ -349,15 +349,163 @@ let state = {
   uploadedBackupFile: null
 };
 
-// Self-destruct and unregister all active service workers to prevent cache issues
+// Register Service Worker for Web Push Notifications
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then(registrations => {
-    for (let registration of registrations) {
-      registration.unregister().then(() => {
-        console.log('Old Service Worker unregistered successfully');
-      });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch((err) => {
+      console.warn('Service Worker registration failed:', err);
+    });
+  });
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function getPushRegistration() {
+  if (!('serviceWorker' in navigator)) return null;
+  let reg = await navigator.serviceWorker.getRegistration('/sw.js');
+  if (!reg) {
+    reg = await navigator.serviceWorker.register('/sw.js');
+  }
+  await navigator.serviceWorker.ready;
+  return reg;
+}
+
+function updatePushButtonsUI(isSubscribed) {
+  const btns = [document.getElementById('btn-cust-push'), document.getElementById('btn-admin-push')];
+  btns.forEach((btn) => {
+    if (!btn) return;
+    const isCust = btn.id === 'btn-cust-push';
+    const icon = btn.querySelector('i');
+    const label = btn.querySelector('.push-btn-label');
+    if (isSubscribed) {
+      btn.style.backgroundColor = '#16a34a';
+      btn.style.borderColor = '#16a34a';
+      btn.style.color = '#ffffff';
+      if (icon) icon.className = 'fa-solid fa-bell';
+      if (label) label.innerText = isCust ? 'แจ้งเตือนเปิดอยู่' : 'เปิดแจ้งเตือนแล้ว';
+    } else {
+      btn.style.backgroundColor = '';
+      btn.style.borderColor = '';
+      btn.style.color = '';
+      if (icon) icon.className = 'fa-regular fa-bell';
+      if (label) label.innerText = isCust ? 'เปิดแจ้งเตือน' : 'เปิดการแจ้งเตือน';
     }
   });
+}
+
+async function syncPushSubscriptionForCurrentUser() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    updatePushButtonsUI(false);
+    return;
+  }
+  try {
+    const reg = await getPushRegistration();
+    if (!reg) {
+      updatePushButtonsUI(false);
+      return;
+    }
+    const existing = await reg.pushManager.getSubscription();
+    const isSub = Boolean(existing && Notification.permission === 'granted');
+    updatePushButtonsUI(isSub);
+
+    // ถ้าผู้ใช้เปิดการแจ้งเตือนไว้แล้ว ให้ซิงค์ผูกอุปกรณ์กับบัญชีที่ล็อกอินอยู่ปัจจุบัน
+    if (isSub && state.authToken) {
+      await authFetch('/api/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: existing.toJSON() })
+      }).catch(() => {});
+    }
+  } catch (err) {
+    updatePushButtonsUI(false);
+  }
+}
+
+async function toggleWebPush() {
+  if (!state.authToken) {
+    alert('กรุณาเข้าสู่ระบบก่อนเปิดการแจ้งเตือน');
+    return;
+  }
+
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    if (isIOS && !isStandalone) {
+      alert('สำหรับ iPhone/iPad กรุณากดปุ่มแชร์ (Share) แล้วเลือก "เพิ่มไปยังหน้าจอโฮม" (Add to Home Screen) จากนั้นเปิดแอปจากหน้าจอโฮมเพื่อกดเปิดการแจ้งเตือนครับ');
+    } else {
+      alert('เบราว์เซอร์นี้ยังไม่รองรับการแจ้งเตือน (หากเปิดจากในแอป LINE กรุณากด ⋮ แล้วเลือก "เปิดในเบราว์เซอร์อื่น" เช่น Chrome หรือ Safari)');
+    }
+    return;
+  }
+
+  try {
+    const reg = await getPushRegistration();
+    if (!reg) {
+      alert('ไม่สามารถลงทะเบียน Service Worker ได้ กรุณาลองรีเฟรชหน้าเว็บใหม่');
+      return;
+    }
+
+    const existing = await reg.pushManager.getSubscription();
+    if (existing && Notification.permission === 'granted') {
+      if (!confirm('ระบบเปิดการแจ้งเตือนบนเครื่องนี้อยู่แล้ว ต้องการปิดการแจ้งเตือนหรือไม่?')) {
+        return;
+      }
+      const endpoint = existing.endpoint;
+      await existing.unsubscribe();
+      await authFetch('/api/push', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint })
+      }).catch(() => {});
+      updatePushButtonsUI(false);
+      alert('ปิดการแจ้งเตือนเรียบร้อยแล้ว');
+      return;
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      alert('ไม่ได้รับสิทธิ์การแจ้งเตือน กรุณาอนุญาตการแจ้งเตือนในการตั้งค่าเบราว์เซอร์แล้วลองใหม่อีกครั้ง');
+      updatePushButtonsUI(false);
+      return;
+    }
+
+    const keyRes = await fetch('/api/push');
+    const keyData = await keyRes.json();
+    if (!keyRes.ok || !keyData.success || !keyData.publicKey) {
+      throw new Error(keyData.error || 'ไม่สามารถดึงกุญแจการแจ้งเตือนจากเซิร์ฟเวอร์ได้');
+    }
+
+    const subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+    });
+
+    const saveRes = await authFetch('/api/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: subscription.toJSON() })
+    });
+    const saveData = await saveRes.json();
+    if (!saveRes.ok || !saveData.success) {
+      throw new Error(saveData.error || 'บันทึกข้อมูลการแจ้งเตือนไม่สำเร็จ');
+    }
+
+    updatePushButtonsUI(true);
+    alert('เปิดรับการแจ้งเตือนเรียบร้อยแล้ว');
+  } catch (err) {
+    console.error('toggleWebPush error:', err);
+    alert('ไม่สามารถเปิดการแจ้งเตือนได้: ' + (err.message || err));
+  }
 }
 
 // Clock logic for Admin Screen
@@ -618,21 +766,13 @@ function triggerOtpFlow(otpPreviewCode, lineOaId = '', lineRequired = false) {
   state.otpCode = String(otpPreviewCode || '');
   state.lineRequired = Boolean(lineRequired);
   
-  // ปรับปรุง UI ให้แสดงสัญลักษณ์ปลอดภัย และล้างช่องกรอก OTP ให้ผู้ใช้กรอกรหัสจริงจาก LINE/SMS
+  // แสดงรหัส OTP 6 หลักเพื่อให้ลูกค้ากดส่งยืนยันในแอป LINE
   const mockOtpEl = document.getElementById('mock-otp-code');
   if (mockOtpEl) {
-    mockOtpEl.innerText = state.otpCode ? state.otpCode : '••••••';
-  }
-  
-  // ล้างช่องกรอกรหัสทั้ง 6 หลัก เพื่อให้ผู้ใช้กรอกรหัสที่ได้รับจริง
-  for (let i = 1; i <= 6; i++) {
-    const box = document.getElementById(`otp-${i}`);
-    if (box) {
-      box.value = (state.otpCode.length === 6) ? state.otpCode[i - 1] : '';
-    }
+    mockOtpEl.innerText = state.otpCode || 'XXXXXX';
   }
 
-  // ตั้งค่าปุ่มเปิดแอป LINE เพื่อให้ลูกค้าเปิดดูข้อความ OTP หรือส่งข้อความยืนยัน
+  // ตั้งค่าปุ่มเปิดแอป LINE พร้อมเติมข้อความรหัส OTP อัตโนมัติ
   let cleanOaId = String(lineOaId || db.config.line_oa_id || '').trim();
   if (cleanOaId && !cleanOaId.startsWith('@')) {
     cleanOaId = '@' + cleanOaId;
@@ -643,8 +783,8 @@ function triggerOtpFlow(otpPreviewCode, lineOaId = '', lineRequired = false) {
 
   if (oaDisplayEl) {
     oaDisplayEl.innerText = cleanOaId
-      ? `กรุณาตรวจสอบรหัส OTP จาก LINE Official: ${cleanOaId}`
-      : 'กรุณากรอกรหัส OTP 6 หลักที่ได้รับจากระบบ LINE เพื่อเข้าสู่ระบบ';
+      ? `ส่งรหัสนี้ไปที่ LINE Official: ${cleanOaId}`
+      : 'กดปุ่มด้านล่างเพื่อส่งรหัส OTP 6 หลักนี้ในแชท LINE Official ของร้าน';
   }
 
   if (lineBtnEl) {
@@ -661,7 +801,7 @@ function triggerOtpFlow(otpPreviewCode, lineOaId = '', lineRequired = false) {
   }
 
   if (statusEl) {
-    statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="color: #06C755;"></i><span>รอการตรวจสอบรหัส OTP หรือการยืนยันจาก LINE...</span>';
+    statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="color: #06C755;"></i><span>รอข้อความตอบกลับ (Reply) จาก LINE... เมื่อส่งแล้วระบบจะเข้าสู่หน้าหลักอัตโนมัติ</span>';
   }
   
   const modal = document.getElementById('otp-modal');
@@ -803,6 +943,7 @@ function enterCustomerPortal() {
   
   // Load defaults
   switchCustomerTab('home', document.querySelector('.bottom-nav .nav-item'));
+  syncPushSubscriptionForCurrentUser();
 }
 
 function switchCustomerTab(tabName, navItem) {
@@ -1713,11 +1854,48 @@ async function enterAdminPortal() {
   document.getElementById('admin-sidebar-shop-name').innerText = db.config.shop_name || 'EZY Pawnshop 2006';
   document.getElementById('admin-sidebar-user-name').innerText = (state.currentUser.Position || '') + ' ' + (state.currentUser.Name || '');
   
+  // กำหนดสิทธิ์เมนูสำหรับผู้ใช้งานระดับ 1 (แสดงเมนูจัดการผู้ใช้ระบบและตั้งค่าเป็นสีเทาและกดไม่ได้)
+  const currentAdminLevel = Number(
+    (state.currentUser && state.currentUser.Level !== undefined ? state.currentUser.Level : undefined) ??
+    (state.currentUser && state.currentUser.level !== undefined ? state.currentUser.level : 1)
+  );
+  const restrictedNavIds = ['admin-nav-users', 'admin-nav-settings'];
+  restrictedNavIds.forEach((navId) => {
+    const el = document.getElementById(navId);
+    if (!el) return;
+    if (currentAdminLevel === 1) {
+      el.classList.add('nav-disabled');
+      el.style.opacity = '0.45';
+      el.style.pointerEvents = 'none';
+      el.style.filter = 'grayscale(100%)';
+      el.style.cursor = 'not-allowed';
+      el.setAttribute('aria-disabled', 'true');
+      el.title = 'ระดับสิทธิ์ 1 ไม่สามารถเข้าใช้งานเมนูนี้ได้';
+    } else {
+      el.classList.remove('nav-disabled');
+      el.style.opacity = '';
+      el.style.pointerEvents = '';
+      el.style.filter = '';
+      el.style.cursor = '';
+      el.removeAttribute('aria-disabled');
+      el.title = '';
+    }
+  });
+
   // Switch to default admin view (dashboard)
   switchAdminScreen('dash', document.querySelector('.admin-nav-item'));
+  syncPushSubscriptionForCurrentUser();
 }
 
 function switchAdminScreen(screenName, navItem) {
+  const currentAdminLevel = Number(
+    (state.currentUser && state.currentUser.Level !== undefined ? state.currentUser.Level : undefined) ??
+    (state.currentUser && state.currentUser.level !== undefined ? state.currentUser.level : 1)
+  );
+  if (currentAdminLevel === 1 && (screenName === 'users' || screenName === 'settings')) {
+    alert('สิทธิ์การใช้งานระดับ 1 ไม่สามารถเข้าเมนูจัดการผู้ใช้ระบบหรือตั้งค่าได้');
+    return;
+  }
   // Update nav item classes
   document.querySelectorAll('.admin-nav .admin-nav-item').forEach(item => {
     item.classList.remove('active');

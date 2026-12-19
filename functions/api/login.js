@@ -426,6 +426,7 @@ export async function onRequest(context) {
             success: true,
             otp_required: true,
             otp_token: otpToken,
+            otp_preview: otpCode,
             line_required: lineRequired,
             line_oa_id: lineOaId,
             line_webhook_url: lineWebhookUrl

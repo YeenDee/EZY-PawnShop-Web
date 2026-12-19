@@ -327,11 +327,16 @@ export async function onRequest(context) {
         });
       }
 
-      // --- คำสั่งจัดการผู้ใช้ (upsert / add / edit / delete) ต้องมีสิทธิ์ Admin เท่านั้น ---
+      // --- คำสั่งจัดการผู้ใช้ (upsert / add / edit / delete) ต้องมีสิทธิ์ Admin ระดับ 2 ขึ้นไป ---
       const adminPayload = await requireAdminAuth(request, env);
       if (!adminPayload) {
         return new Response(JSON.stringify({ success: false, error: 'Unauthorized: ต้องเข้าสู่ระบบผู้ดูแลระบบก่อนทำรายการนี้' }), {
           status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        });
+      }
+      if (Number(adminPayload.level || 1) <= 1) {
+        return new Response(JSON.stringify({ success: false, error: 'Forbidden: สิทธิ์การใช้งานระดับ 1 ไม่สามารถจัดการผู้ใช้ระบบได้' }), {
+          status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders }
         });
       }
 

@@ -50,7 +50,7 @@
       <div class="login-logo-container">
         <img src="Logo.ico" alt="EZY Pawnshop Logo">
         <h2>EZY PAWNSHOP 2006</h2>
-        <p>WEB APPLICATION PORTAL Version 1.73</p>
+        <p>WEB APPLICATION PORTAL Version 1.74</p>
       </div>
       
       <form id="login-form" onsubmit="event.preventDefault(); handleLogin();">
@@ -115,18 +115,8 @@
           </div>
         </div>
         
-        <div class="otp-inputs">
-          <input type="text" maxlength="1" class="otp-box" oninput="moveOtpFocus(this, 1)" id="otp-1" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-box" oninput="moveOtpFocus(this, 2)" id="otp-2" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-box" oninput="moveOtpFocus(this, 3)" id="otp-3" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-box" oninput="moveOtpFocus(this, 4)" id="otp-4" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-box" oninput="moveOtpFocus(this, 5)" id="otp-5" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-box" oninput="moveOtpFocus(this, 6)" id="otp-6" inputmode="numeric">
-        </div>
-        
-        <div style="display: flex; gap: 12px;">
+        <div style="display: flex; gap: 12px; margin-top: 12px;">
           <button type="button" class="btn btn-secondary" onclick="closeOtpModal()"><i class="fa-solid fa-xmark"></i> ยกเลิก</button>
-          <button type="button" class="btn btn-primary" onclick="verifyOtp()"><i class="fa-solid fa-circle-check"></i> ยืนยัน</button>
         </div>
       </div>
     </div>
@@ -141,9 +131,14 @@
           <h1>EZY Pawnshop2006</h1>
           <p>บริการสำหรับลูกค้าทั่วไป</p>
         </div>
-        <button class="btn btn-outline" style="width: auto; padding: 6px 12px; font-size: 13px; margin-left: auto; border-radius: var(--radius-sm);" onclick="logout()">
-          <i class="fa-solid fa-arrow-right-from-bracket"></i> ออกจากระบบ
-        </button>
+        <div style="display: flex; align-items: center; gap: 6px; margin-left: auto;">
+          <button id="btn-cust-push" type="button" class="btn btn-outline" style="width: auto; padding: 6px 10px; font-size: 12px; border-radius: var(--radius-sm);" onclick="toggleWebPush()" title="เปิด/ปิดการแจ้งเตือนสถานะชำระเงิน">
+            <i class="fa-regular fa-bell"></i> <span class="push-btn-label">เปิดแจ้งเตือน</span>
+          </button>
+          <button class="btn btn-outline" style="width: auto; padding: 6px 12px; font-size: 13px; border-radius: var(--radius-sm);" onclick="logout()">
+            <i class="fa-solid fa-arrow-right-from-bracket"></i> ออกจากระบบ
+          </button>
+        </div>
       </header>
 
       <!-- Main Tab Content viewport -->
@@ -390,11 +385,11 @@
             <i class="fa-solid fa-database"></i>
             <span>สำรองข้อมูลประจำวัน</span>
           </div>
-          <div class="admin-nav-item" onclick="switchAdminScreen('users', this)">
+          <div id="admin-nav-users" class="admin-nav-item" onclick="switchAdminScreen('users', this)">
             <i class="fa-solid fa-users-gear"></i>
             <span>จัดการผู้ใช้ระบบ</span>
           </div>
-          <div class="admin-nav-item" onclick="switchAdminScreen('settings', this)">
+          <div id="admin-nav-settings" class="admin-nav-item" onclick="switchAdminScreen('settings', this)">
             <i class="fa-solid fa-sliders"></i>
             <span>ตั้งค่า</span>
           </div>
@@ -405,7 +400,10 @@
         </nav>
         <div class="admin-sidebar-footer">
           <p><i class="fa-solid fa-circle-user"></i> แอดมิน: <span id="admin-user-display">-</span></p>
-          <button class="btn btn-outline" style="margin-top: 12px; padding: 6px 12px; font-size: 13px;" onclick="logout()">
+          <button id="btn-admin-push" type="button" class="btn btn-outline" style="margin-top: 10px; padding: 6px 12px; font-size: 13px;" onclick="toggleWebPush()">
+            <i class="fa-regular fa-bell"></i> <span class="push-btn-label">เปิดการแจ้งเตือน</span>
+          </button>
+          <button class="btn btn-outline" style="margin-top: 8px; padding: 6px 12px; font-size: 13px;" onclick="logout()">
             <i class="fa-solid fa-arrow-right-from-bracket"></i> ออกจากระบบ
           </button>
         </div>
@@ -1100,6 +1098,6 @@
   </div>
 
   <!-- JavaScript Logics -->
-  <script src="app.js?v=173"></script>
+  <script src="app.js?v=174"></script>
 </body>
 </html>

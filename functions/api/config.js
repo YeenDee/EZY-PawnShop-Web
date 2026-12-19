@@ -148,9 +148,9 @@ export async function onRequest(context) {
           config.line_forward_webhook_url = 'https://expsoon.rainbow-ocean.site/line/webhook';
         }
 
-        // Only expose full LINE token & secret to authenticated Admin
+        // Only expose full LINE token & secret to authenticated Admin Level 2+
         const adminPayload = await requireAdminAuth(request, env);
-        if (adminPayload) {
+        if (adminPayload && Number(adminPayload.level || 1) > 1) {
           config.line_channel_token = lineTokenVal;
           config.line_channel_secret = lineSecretVal;
         }
@@ -195,6 +195,12 @@ export async function onRequest(context) {
     if (!adminPayload) {
       return new Response(JSON.stringify({ success: false, error: 'Unauthorized: เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถแก้ไขการตั้งค่าได้' }), {
         status: 401,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders }
+      });
+    }
+    if (Number(adminPayload.level || 1) <= 1) {
+      return new Response(JSON.stringify({ success: false, error: 'Forbidden: สิทธิ์การใช้งานระดับ 1 ไม่สามารถแก้ไขการตั้งค่าระบบได้' }), {
+        status: 403,
         headers: { 'Content-Type': 'application/json', ...corsHeaders }
       });
     }

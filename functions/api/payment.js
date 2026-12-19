@@ -6,6 +6,8 @@
  * - สุ่มรหัสท้ายชื่อไฟล์สลิป (Unguessable Token) เพื่อป้องกันการไล่เดาชื่อไฟล์สลิปของผู้อื่น (IDOR)
  */
 
+import { sendPushToAdmins, sendPushToCustomer } from './push.js';
+
 const ALLOWED_ORIGINS = [
   'https://ezy-pawnshop2006.rainbow-ocean.site',
   'https://ezy-pawnshop-web.pages.dev',
@@ -359,6 +361,102 @@ export async function onRequest(context) {
       }
 
       const mainSlipUrl = slipUrls[mainBillNo] || '';
+
+      // ส่งการแจ้งเตือน Web Push (ไม่ให้ error ของ push กระทบการบันทึกหลัก)
+      if (!d1Error && env.DB) {
+        const pushTask = (async () => {
+          try {
+            if (!isAdmin) {
+              // ลูกค้าส่งสลิปชำระเงินใหม่ (สถานะ 9) → แจ้งเตือนแอดมินทุกคนทุก Level ที่เปิดแจ้งเตือนไว้
+              const custName = String(authUser.name || '').trim();
+              const ticketCount = tickets.length || payments.length;
+              const bodyText = custName
+                ? `${custName} ส่งสลิปเลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)`
+                : `มีสลิปชำระดอกเบี้ยใหม่ เลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)`;
+              await sendPushToAdmins(env, {
+                title: 'มีหลักฐานสลิปชำระเงินใหม่',
+                body: bodyText,
+                url: '/',
+                tag: `slip-${mainBillNo}`
+              });
+            } else {
+              // แอดมินอนุมัติ (เฉพาะสถานะ '2') → แจ้งเตือนเฉพาะลูกค้ารายนั้นๆ
+              const approvedPayments = payments.filter(p => {
+                const rawType = p.BillType !== undefined && p.BillType !== null ? p.BillType : p.bill_type;
+                const bType = (rawType !== undefined && rawType !== null && rawType !== '') ? String(rawType) : '2';
+                return bType === '2';
+              });
+
+              if (approvedPayments.length > 0) {
+                const customerGroups = new Map();
+                for (const p of approvedPayments) {
+                  const bno = String(p.BillNo || p.bill_no || mainBillNo).replace(/[^a-zA-Z0-9_-]/g, '');
+                  const keys = new Set();
+                  const pid = String(p.Id || p.id || '').trim();
+                  if (pid) keys.add(pid);
+
+                  // ค้นหา id / cust_code เพิ่มเติมจาก D1 เผื่อกรณีฝั่งแอดมินไม่ได้ส่งครบ
+                  try {
+                    if (bno) {
+                      const row = await env.DB.prepare(
+                        `SELECT t.id, t.cust_code FROM tickets t WHERE t.bill_no = ? LIMIT 1`
+                      ).bind(bno).first();
+                      if (row) {
+                        if (row.id) keys.add(String(row.id).trim());
+                        if (row.cust_code) keys.add(String(row.cust_code).trim());
+                      }
+                    }
+                    if (keys.size === 0 && (p.DocNo || p.doc_no)) {
+                      const row = await env.DB.prepare(
+                        `SELECT id, cust_code FROM tickets WHERE system_id = ? AND bud_year = ? AND book_no = ? AND doc_no = ? LIMIT 1`
+                      ).bind(
+                        String(p.SystemID || p.system_id || ''),
+                        String(p.BudYear || p.bud_year || ''),
+                        String(p.BookNo || p.book_no || ''),
+                        String(p.DocNo || p.doc_no || '')
+                      ).first();
+                      if (row) {
+                        if (row.id) keys.add(String(row.id).trim());
+                        if (row.cust_code) keys.add(String(row.cust_code).trim());
+                      }
+                    }
+                  } catch (lookupErr) {}
+
+                  const groupKey = Array.from(keys).sort().join('|');
+                  if (!groupKey) continue;
+                  if (!customerGroups.has(groupKey)) {
+                    customerGroups.set(groupKey, { keys: Array.from(keys), bills: new Set(), count: 0 });
+                  }
+                  const grp = customerGroups.get(groupKey);
+                  if (bno) grp.bills.add(bno);
+                  grp.count += 1;
+                }
+
+                for (const grp of customerGroups.values()) {
+                  const billList = Array.from(grp.bills).slice(0, 2).join(', ');
+                  const bodyText = billList
+                    ? `รายการชำระดอกเบี้ยเลขที่ ${billList} (${grp.count} ตั๋ว) ได้รับการอนุมัติแล้ว`
+                    : `รายการชำระดอกเบี้ยของท่าน (${grp.count} ตั๋ว) ได้รับการอนุมัติแล้ว`;
+                  await sendPushToCustomer(env, grp.keys, {
+                    title: 'อนุมัติการชำระดอกเบี้ยแล้ว',
+                    body: bodyText,
+                    url: '/',
+                    tag: `approve-${Array.from(grp.bills)[0] || Date.now()}`
+                  });
+                }
+              }
+            }
+          } catch (pushErr) {
+            console.error('[payment] push notification error:', pushErr && pushErr.message ? pushErr.message : pushErr);
+          }
+        })();
+
+        if (typeof context.waitUntil === 'function') {
+          context.waitUntil(pushTask);
+        } else {
+          await pushTask;
+        }
+      }
 
       return new Response(JSON.stringify({
         success: !d1Error,
