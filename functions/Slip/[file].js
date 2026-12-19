@@ -1,10 +1,34 @@
+const ALLOWED_REFERER_HOSTS = [
+  'ezy-pawnshop2006.rainbow-ocean.site',
+  'ezy-pawnshop-web.pages.dev',
+  'localhost:8000',
+  '127.0.0.1:8000'
+];
+
 /**
  * Cloudflare Pages Function: /Slip/[file]
  * Serves payment slip images from Cloudflare R2 bucket (SLIP_BUCKET) with strict path validation & security headers
  */
 export async function onRequest(context) {
-  const { env, params } = context;
+  const { request, env, params } = context;
   const rawName = String(params.file || '').trim();
+
+  // ป้องกัน Hotlinking และการเข้าถึงจากเว็บไซต์ภายนอก (Cross-Site)
+  const secFetchSite = request.headers.get('Sec-Fetch-Site') || '';
+  if (secFetchSite === 'cross-site') {
+    return new Response('Forbidden: Cross-site access is not allowed', { status: 403 });
+  }
+
+  const referer = request.headers.get('Referer') || '';
+  if (referer) {
+    try {
+      const refUrl = new URL(referer);
+      const isAllowed = ALLOWED_REFERER_HOSTS.some(h => refUrl.host === h || refUrl.host.endsWith('.ezy-pawnshop-web.pages.dev'));
+      if (!isAllowed) {
+        return new Response('Forbidden: Invalid Referer', { status: 403 });
+      }
+    } catch (e) {}
+  }
 
   // ป้องกัน Path Traversal และอนุญาตเฉพาะนามสกุลรูปภาพที่ปลอดภัย
   if (!rawName || !/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(rawName)) {
@@ -26,9 +50,11 @@ export async function onRequest(context) {
     const headers = new Headers();
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
-    headers.set('Cache-Control', 'private, max-age=3600');
+    headers.set('Cache-Control', 'private, no-transform, max-age=1800');
     headers.set('X-Content-Type-Options', 'nosniff');
-    headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'");
+    headers.set('X-Frame-Options', 'DENY');
+    headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+    headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'");
 
     if (rawName.toLowerCase().endsWith('.png')) {
       headers.set('Content-Type', 'image/png');

@@ -618,18 +618,21 @@ function triggerOtpFlow(otpPreviewCode, lineOaId = '', lineRequired = false) {
   state.otpCode = String(otpPreviewCode || '');
   state.lineRequired = Boolean(lineRequired);
   
-  // Update UI and show modal
-  document.getElementById('mock-otp-code').innerText = state.otpCode || 'XXXXXX';
+  // ปรับปรุง UI ให้แสดงสัญลักษณ์ปลอดภัย และล้างช่องกรอก OTP ให้ผู้ใช้กรอกรหัสจริงจาก LINE/SMS
+  const mockOtpEl = document.getElementById('mock-otp-code');
+  if (mockOtpEl) {
+    mockOtpEl.innerText = state.otpCode ? state.otpCode : '••••••';
+  }
   
-  // เติมรหัส OTP ลงในช่องทั้ง 6 หลักให้อัตโนมัติเพื่อให้ลูกค้าสะดวกเมื่อสลับกลับมาจากแอป LINE
+  // ล้างช่องกรอกรหัสทั้ง 6 หลัก เพื่อให้ผู้ใช้กรอกรหัสที่ได้รับจริง
   for (let i = 1; i <= 6; i++) {
     const box = document.getElementById(`otp-${i}`);
     if (box) {
-      box.value = state.otpCode.length === 6 ? state.otpCode[i - 1] : '';
+      box.value = (state.otpCode.length === 6) ? state.otpCode[i - 1] : '';
     }
   }
 
-  // ตั้งค่าปุ่มเปิดแอป LINE พร้อมข้อความรหัส OTP อัตโนมัติ
+  // ตั้งค่าปุ่มเปิดแอป LINE เพื่อให้ลูกค้าเปิดดูข้อความ OTP หรือส่งข้อความยืนยัน
   let cleanOaId = String(lineOaId || db.config.line_oa_id || '').trim();
   if (cleanOaId && !cleanOaId.startsWith('@')) {
     cleanOaId = '@' + cleanOaId;
@@ -640,22 +643,25 @@ function triggerOtpFlow(otpPreviewCode, lineOaId = '', lineRequired = false) {
 
   if (oaDisplayEl) {
     oaDisplayEl.innerText = cleanOaId
-      ? `ส่งรหัสนี้ไปที่ LINE Official: ${cleanOaId}`
-      : 'พิมพ์รหัส OTP 6 หลักนี้ส่งในแชท LINE Official ของร้าน';
+      ? `กรุณาตรวจสอบรหัส OTP จาก LINE Official: ${cleanOaId}`
+      : 'กรุณากรอกรหัส OTP 6 หลักที่ได้รับจากระบบ LINE เพื่อเข้าสู่ระบบ';
   }
 
   if (lineBtnEl) {
-    if (cleanOaId) {
-      lineBtnEl.href = `https://line.me/R/oaMessage/${encodeURIComponent(cleanOaId)}/?${encodeURIComponent(state.otpCode)}`;
-      lineBtnEl.style.display = 'flex';
+    if (state.otpCode) {
+      lineBtnEl.href = cleanOaId
+        ? `https://line.me/R/oaMessage/${encodeURIComponent(cleanOaId)}/?${encodeURIComponent(state.otpCode)}`
+        : `https://line.me/R/msg/text/?${encodeURIComponent(state.otpCode)}`;
     } else {
-      lineBtnEl.href = `https://line.me/R/msg/text/?${encodeURIComponent(state.otpCode)}`;
-      lineBtnEl.style.display = 'flex';
+      lineBtnEl.href = cleanOaId
+        ? `https://line.me/R/ti/p/${encodeURIComponent(cleanOaId)}`
+        : `https://line.me/`;
     }
+    lineBtnEl.style.display = 'flex';
   }
 
   if (statusEl) {
-    statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="color: #06C755;"></i><span>รอข้อความตอบกลับ (Reply) จาก LINE... เมื่อส่งแล้วระบบจะเข้าสู่หน้าหลักอัตโนมัติ</span>';
+    statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="color: #06C755;"></i><span>รอการตรวจสอบรหัส OTP หรือการยืนยันจาก LINE...</span>';
   }
   
   const modal = document.getElementById('otp-modal');

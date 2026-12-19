@@ -101,15 +101,13 @@ async function verifyAdminOrSync(request, env) {
     if (env.SYNC_SECRET && timingSafeEqual(syncSecretHeader, String(env.SYNC_SECRET))) {
       return { ok: true, role: 'sync' };
     }
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS _sys_secrets (key TEXT PRIMARY KEY, value TEXT)`).run();
-    let row = await env.DB.prepare(`SELECT value FROM _sys_secrets WHERE key = 'sync_secret'`).first();
-    if (!row || !row.value) {
-      await env.DB.prepare(`INSERT OR IGNORE INTO _sys_secrets (key, value) VALUES ('sync_secret', ?)`).bind(syncSecretHeader).run();
-      row = await env.DB.prepare(`SELECT value FROM _sys_secrets WHERE key = 'sync_secret'`).first();
-    }
-    if (row && row.value && timingSafeEqual(syncSecretHeader, row.value)) {
-      return { ok: true, role: 'sync' };
-    }
+    try {
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS _sys_secrets (key TEXT PRIMARY KEY, value TEXT)`).run();
+      const row = await env.DB.prepare(`SELECT value FROM _sys_secrets WHERE key = 'sync_secret'`).first();
+      if (row && row.value && timingSafeEqual(syncSecretHeader, row.value)) {
+        return { ok: true, role: 'sync' };
+      }
+    } catch (e) {}
   }
   return { ok: false };
 }

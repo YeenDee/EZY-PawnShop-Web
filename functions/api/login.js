@@ -400,7 +400,7 @@ export async function onRequest(context) {
             lineWebhookUrl.includes('/api/line-webhook') ||
             lineWebhookUrl.includes('/line/webhook');
 
-          // หากตั้งค่า Webhook เป็นเซิร์ฟเวอร์ภายนอก ให้ส่งข้อมูลรหัส OTP ไปยัง Webhook URL นั้น
+          // หากตั้งค่า Webhook เป็นเซิร์ฟเวอร์ภายนอก ให้ส่งข้อมูลรหัส OTP ไปยัง Webhook URL นั้น (ไม่ส่ง Channel Token ไปกับ Payload)
           if (!isLocalWebhook && /^https?:\/\//i.test(lineWebhookUrl)) {
             try {
               await fetch(lineWebhookUrl, {
@@ -416,7 +416,6 @@ export async function onRequest(context) {
                   name: customer.Name || '',
                   tel: customer.Tel || '',
                   line_oa_id: lineOaId,
-                  line_channel_token: lineToken,
                   expires_at: exp
                 })
               });
@@ -427,7 +426,6 @@ export async function onRequest(context) {
             success: true,
             otp_required: true,
             otp_token: otpToken,
-            otp_preview: otpCode,
             line_required: lineRequired,
             line_oa_id: lineOaId,
             line_webhook_url: lineWebhookUrl

@@ -7,6 +7,12 @@ import os
 import subprocess
 import sys
 import configparser
+import hashlib
+import hmac
+import base64
+import time
+import urllib.request
+import urllib.error
 from urllib.parse import urlparse
 
 try:
@@ -67,6 +73,95 @@ def get_sys_gov():
             pass
     return 0
 
+def get_sync_secret():
+    """อ่าน Cloudflare / Sync Secret จาก option.ini หรือ Environment Variable"""
+    ini_path = os.path.join(DIRECTORY, 'option.ini')
+    if os.path.exists(ini_path):
+        try:
+            cfg = configparser.ConfigParser()
+            cfg.read(ini_path, encoding='utf-8')
+            sec = cfg.get('cloudflare', 'sync_secret', fallback='').strip()
+            if sec:
+                return sec
+        except Exception:
+            pass
+    return os.environ.get('CF_SYNC_SECRET', '').strip()
+
+def get_auth_secret():
+    """อ่าน AUTH_SECRET สำหรับตรวจลายเซ็น Bearer Token (ถ้ามีตั้งค่าไว้)"""
+    ini_path = os.path.join(DIRECTORY, 'option.ini')
+    if os.path.exists(ini_path):
+        try:
+            cfg = configparser.ConfigParser()
+            cfg.read(ini_path, encoding='utf-8')
+            sec = cfg.get('cloudflare', 'auth_secret', fallback='').strip()
+            if sec:
+                return sec
+        except Exception:
+            pass
+    return (os.environ.get('CF_AUTH_SECRET', '') or os.environ.get('AUTH_SECRET', '')).strip()
+
+_VERIFIED_TOKENS = {}
+_VERIFIED_TOKENS_LOCK = threading.Lock()
+_CLOUD_VERIFY_URL = 'https://ezy-pawnshop2006.rainbow-ocean.site/api/backups'
+
+def _verify_admin_bearer_token(token):
+    """ตรวจสอบ Bearer Token ของ Admin พร้อมตรวจลายเซ็น (HMAC หรือยืนยันกับ Cloudflare)"""
+    parts = token.split('.')
+    if len(parts) != 2:
+        return False
+    b64, sig = parts[0], parts[1]
+    if not b64 or not sig:
+        return False
+    try:
+        pad = b64 + '=' * (-len(b64) % 4)
+        payload_bytes = base64.urlsafe_b64decode(pad)
+        payload = json.loads(payload_bytes.decode('utf-8'))
+    except Exception:
+        return False
+
+    now_ms = time.time() * 1000
+    if payload.get('role') != 'admin' or payload.get('exp', 0) <= now_ms:
+        return False
+
+    # 1. หากมี auth_secret ในเครื่อง ตรวจสอบ HMAC-SHA256 โดยตรง
+    auth_secret = get_auth_secret()
+    if auth_secret:
+        expected_sig = hmac.new(auth_secret.encode('utf-8'), b64.encode('utf-8'), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig, expected_sig)
+
+    # 2. ตรวจสอบจากแคชในหน่วยความจำ (ป้องกันการยิงตรวจสอบซ้ำบ่อยๆ)
+    now_s = time.time()
+    with _VERIFIED_TOKENS_LOCK:
+        cached_exp = _VERIFIED_TOKENS.get(token)
+        if cached_exp and cached_exp > now_s:
+            return True
+
+    # 3. ยืนยันลายเซ็นโทเค็นกับ Cloudflare API จริง (ป้องกันโทเค็นปลอม)
+    try:
+        req = urllib.request.Request(
+            _CLOUD_VERIFY_URL,
+            headers={
+                'Authorization': f'Bearer {token}',
+                'X-Requested-With': 'EZY-PawnShop',
+                'User-Agent': 'EZY-Pawnshop-LocalServer/1.0',
+            },
+            method='GET'
+        )
+        ctx = getattr(db_sync, '_ssl_ctx', None)
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+            if resp.status == 200:
+                exp_s = min(payload.get('exp', 0) / 1000.0, now_s + 300)
+                with _VERIFIED_TOKENS_LOCK:
+                    # ล้างรายการหมดอายุออก
+                    for k in [tk for tk, v in _VERIFIED_TOKENS.items() if v <= now_s]:
+                        _VERIFIED_TOKENS.pop(k, None)
+                    _VERIFIED_TOKENS[token] = exp_s
+                return True
+    except Exception:
+        pass
+    return False
+
 
 class CustomHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -80,13 +175,48 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             pass
 
     def _check_csrf_or_origin(self):
-        origin = self.headers.get('Origin', '')
-        req_with = self.headers.get('X-Requested-With', '')
-        if origin and origin not in ALLOWED_ORIGINS and not origin.endswith('.ezy-pawnshop-web.pages.dev'):
-            return False
+        origin = self.headers.get('Origin', '').strip()
+        referer = self.headers.get('Referer', '').strip()
+        req_with = self.headers.get('X-Requested-With', '').strip()
+
+        # ตรวจสอบ Origin ถ้ามีแนบมา
+        if origin:
+            if origin not in ALLOWED_ORIGINS and not origin.endswith('.ezy-pawnshop-web.pages.dev'):
+                return False
+        elif referer:
+            try:
+                ref_p = urlparse(referer)
+                ref_origin = f"{ref_p.scheme}://{ref_p.netloc}"
+                if ref_origin not in ALLOWED_ORIGINS and not ref_origin.endswith('.ezy-pawnshop-web.pages.dev'):
+                    return False
+            except Exception:
+                return False
+
         if req_with not in ('XMLHttpRequest', 'EZY-PawnShop'):
             return False
         return True
+
+    def _verify_auth(self):
+        """ตรวจสอบสิทธิ์: อนุญาตเฉพาะคำขอที่มี X-Sync-Secret ตรงกับระบบ หรือมี Bearer token ของ Admin"""
+        # 1. ตรวจสอบ X-Sync-Secret
+        sync_secret = get_sync_secret()
+        header_secret = self.headers.get('X-Sync-Secret', '').strip()
+        if sync_secret and header_secret and hmac.compare_digest(header_secret, sync_secret):
+            return True
+
+        # 2. ตรวจสอบ Bearer Token จากแอดมิน (ตรวจลายเซ็นจริง ป้องกันโทเค็นปลอม)
+        auth_header = self.headers.get('Authorization', '').strip()
+        if auth_header.startswith('Bearer '):
+            token = auth_header[7:].strip()
+            if _verify_admin_bearer_token(token):
+                return True
+
+        # 3. ถ้าไม่มีการตั้ง sync_secret ใน option.ini และเป็น local loopback request
+        client_ip = self.client_address[0] if self.client_address else ''
+        if not sync_secret and client_ip in ('127.0.0.1', '::1', 'localhost'):
+            return True
+
+        return False
 
     def do_GET(self):
         parsed_path = urlparse(self.path).path
@@ -111,11 +241,11 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps(progress_data, ensure_ascii=False).encode('utf-8'))
             return
         elif parsed_path == '/api/sync':
-            if not self._check_csrf_or_origin():
-                self.send_response(403)
+            if not self._check_csrf_or_origin() or not self._verify_auth():
+                self.send_response(401)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.end_headers()
-                self.wfile.write(json.dumps({"success": False, "error": "Forbidden"}, ensure_ascii=False).encode('utf-8'))
+                self.wfile.write(json.dumps({"success": False, "error": "Unauthorized: ต้องยืนยันตัวตนก่อนเข้าถึงข้อมูล"}, ensure_ascii=False).encode('utf-8'))
                 return
 
             sync_file = os.path.join(DIRECTORY, "last_cloud_sync.json")
@@ -136,11 +266,11 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps({"customers": [], "tickets": [], "payments": []}, ensure_ascii=False).encode('utf-8'))
             return
         elif parsed_path == '/api/backups':
-            if not self._check_csrf_or_origin():
-                self.send_response(403)
+            if not self._check_csrf_or_origin() or not self._verify_auth():
+                self.send_response(401)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.end_headers()
-                self.wfile.write(json.dumps({"success": False, "error": "Forbidden"}, ensure_ascii=False).encode('utf-8'))
+                self.wfile.write(json.dumps({"success": False, "error": "Unauthorized: ต้องยืนยันตัวตนก่อนเข้าถึงข้อมูลสำรอง"}, ensure_ascii=False).encode('utf-8'))
                 return
 
             backup_dir = r"S:\Backup" if os.path.exists(r"S:\Backup") else (r"d:\backup" if os.path.exists(r"d:\backup") else r"D:\Backup")
@@ -171,11 +301,11 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        if not self._check_csrf_or_origin():
-            self.send_response(403)
+        if not self._check_csrf_or_origin() or not self._verify_auth():
+            self.send_response(401)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.end_headers()
-            self.wfile.write(json.dumps({"success": False, "error": "Forbidden: Untrusted Origin or Missing Header"}, ensure_ascii=False).encode('utf-8'))
+            self.wfile.write(json.dumps({"success": False, "error": "Unauthorized: สิทธิ์ไม่ถูกต้องหรือยังไม่ได้เข้าสู่ระบบ"}, ensure_ascii=False).encode('utf-8'))
             return
 
         if self.path.startswith('/api/sync'):
