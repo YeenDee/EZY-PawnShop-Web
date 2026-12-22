@@ -50,7 +50,7 @@
       <div class="login-logo-container">
         <img src="Logo.ico" alt="EZY Pawnshop Logo">
         <h2>EZY PAWNSHOP 2006</h2>
-        <p>WEB APPLICATION PORTAL Version 1.74</p>
+        <p>WEB APPLICATION PORTAL Version 1.75</p>
       </div>
       
       <form id="login-form" onsubmit="event.preventDefault(); handleLogin();">
@@ -329,6 +329,24 @@
             </div>
           </div>
         </section>
+
+        <!-- Tab 4: แจ้งเตือน (Notifications) -->
+        <section id="tab-notify" class="tab-screen">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding: 10px 12px; background: #fff; border-radius: var(--radius-sm); box-shadow: 0 2px 6px rgba(0,0,0,0.05);">
+            <div style="font-size: 14px; font-weight: 700; color: var(--text-dark);">
+              <i class="fa-solid fa-bell" style="color: var(--primary-red); margin-right: 6px;"></i>
+              รายการแจ้งเตือนทั้งหมด (<span id="cust-notify-count">0</span>)
+            </div>
+            <button type="button" onclick="markAllNotificationsRead()" style="background: none; border: none; color: #dc2626; font-weight: 700; font-size: 13px; cursor: pointer; padding: 4px 8px;">
+              อ่านทั้งหมด
+            </button>
+          </div>
+          <div id="cust-notify-list" style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="text-align: center; padding: 32px 16px; color: var(--text-light); background: #fff; border-radius: var(--radius-sm);">
+              ไม่มีรายการแจ้งเตือน
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Bottom Nav Bar -->
@@ -344,6 +362,11 @@
         <div class="nav-item" onclick="switchCustomerTab('pay', this)">
           <i class="fa-solid fa-circle-dollar-to-slot"></i>
           <span>ส่งดอก</span>
+        </div>
+        <div id="cust-nav-notify" class="nav-item" onclick="switchCustomerTab('notify', this)" style="position: relative;">
+          <i class="fa-solid fa-bell"></i>
+          <span>แจ้งเตือน</span>
+          <span id="cust-notify-badge" class="hidden" style="position: absolute; top: 4px; right: 14px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background-color: #dc2626; color: #ffffff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; line-height: 1; box-shadow: 0 1px 4px rgba(0,0,0,0.25);">0</span>
         </div>
         <div class="nav-item" onclick="switchCustomerTab('help', this)">
           <i class="fa-solid fa-circle-question"></i>
@@ -392,6 +415,11 @@
           <div id="admin-nav-settings" class="admin-nav-item" onclick="switchAdminScreen('settings', this)">
             <i class="fa-solid fa-sliders"></i>
             <span>ตั้งค่า</span>
+          </div>
+          <div id="admin-nav-notify" class="admin-nav-item" onclick="switchAdminScreen('notify', this)" style="position: relative;">
+            <i class="fa-solid fa-bell"></i>
+            <span>แจ้งเตือน</span>
+            <span id="admin-notify-badge" class="hidden" style="margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background-color: #dc2626; color: #ffffff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; line-height: 1;">0</span>
           </div>
           <div class="admin-nav-item" onclick="switchAdminScreen('help', this)">
             <i class="fa-solid fa-circle-info"></i>
@@ -870,6 +898,26 @@
 
           </div>
         </div>
+
+        <!-- SCREEN 9: แจ้งเตือน (Notifications) -->
+        <div id="scr-notify" class="admin-screen hidden fade-in-el">
+          <div style="background: #fff; border-radius: var(--radius-md); padding: 20px; box-shadow: var(--shadow-sm);">
+            <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--border-light);">
+              <div style="font-size: 16px; font-weight: 700; color: var(--text-dark);">
+                <i class="fa-solid fa-bell" style="color: var(--primary-red); margin-right: 8px;"></i>
+                รายการแจ้งเตือนทั้งหมด (<span id="admin-notify-count">0</span>)
+              </div>
+              <button type="button" onclick="markAllNotificationsRead()" style="background: none; border: none; color: #dc2626; font-weight: 700; font-size: 14px; cursor: pointer; padding: 6px 12px; border-radius: 6px;">
+                อ่านทั้งหมด
+              </button>
+            </div>
+            <div id="admin-notify-list" style="display: flex; flex-direction: column; gap: 10px;">
+              <div style="text-align: center; padding: 40px 16px; color: var(--text-light);">
+                ไม่มีรายการแจ้งเตือน
+              </div>
+            </div>
+          </div>
+        </div>
         
       </div>
     </div>
@@ -1098,6 +1146,6 @@
   </div>
 
   <!-- JavaScript Logics -->
-  <script src="app.js?v=174"></script>
+  <script src="app.js?v=175"></script>
 </body>
 </html>

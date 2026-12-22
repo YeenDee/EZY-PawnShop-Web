@@ -44,6 +44,7 @@ UPLOAD_FILES = [
     ('functions/api/config.js',           '/functions/api/config.js'),
     ('functions/api/payment.js',          '/functions/api/payment.js'),
     ('functions/api/push.js',             '/functions/api/push.js'),
+    ('functions/api/notifications.js',    '/functions/api/notifications.js'),
     ('functions/api/users.js',            '/functions/api/users.js'),
     ('functions/api/billseq.js',          '/functions/api/billseq.js'),
     ('functions/api/backups.js',          '/functions/api/backups.js'),

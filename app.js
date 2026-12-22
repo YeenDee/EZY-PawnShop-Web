@@ -508,6 +508,164 @@ async function toggleWebPush() {
   }
 }
 
+// ==================== IN-APP NOTIFICATIONS & APP ICON BADGE ====================
+let _notifyItems = [];
+let _notifyPollTimer = null;
+
+function updateAppAndNavBadges(unreadCount) {
+  const count = Math.max(0, Number(unreadCount) || 0);
+  const badgeText = count > 99 ? '99+' : String(count);
+
+  const custBadge = document.getElementById('cust-notify-badge');
+  const adminBadge = document.getElementById('admin-notify-badge');
+  [custBadge, adminBadge].forEach((el) => {
+    if (!el) return;
+    if (count > 0) {
+      el.innerText = badgeText;
+      el.classList.remove('hidden');
+      el.style.display = 'inline-flex';
+    } else {
+      el.innerText = '0';
+      el.classList.add('hidden');
+      el.style.display = 'none';
+    }
+  });
+
+  // แสดงตัวเลขวงกลมสีแดงบนไอคอนแอป (PWA App Badge)
+  try {
+    if (count > 0 && typeof navigator.setAppBadge === 'function') {
+      navigator.setAppBadge(count).catch(() => {});
+    } else if (count === 0 && typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  } catch (e) {}
+}
+
+function formatNotifyTime(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts));
+  if (isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  const buddhistYear = d.getFullYear() + 543;
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${buddhistYear} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderNotificationsUI() {
+  const isAdmin = state.userRole === 'admin';
+  const countEl = document.getElementById(isAdmin ? 'admin-notify-count' : 'cust-notify-count');
+  const listEl = document.getElementById(isAdmin ? 'admin-notify-list' : 'cust-notify-list');
+
+  if (countEl) {
+    countEl.innerText = String(_notifyItems.length);
+  }
+  if (!listEl) return;
+
+  if (!_notifyItems || _notifyItems.length === 0) {
+    listEl.innerHTML = `
+      <div style="text-align: center; padding: 36px 16px; color: var(--text-light); background: #fff; border-radius: var(--radius-sm);">
+        <i class="fa-regular fa-bell-slash" style="font-size: 28px; margin-bottom: 8px; display: block; opacity: 0.5;"></i>
+        ไม่มีรายการแจ้งเตือน
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = _notifyItems.map((n) => {
+    const isUnread = Number(n.is_read || 0) === 0;
+    const dotHtml = isUnread
+      ? `<span title="ยังไม่อ่าน" style="width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background-color: #dc2626; display: inline-block; margin-top: 5px;"></span>`
+      : `<span title="อ่านแล้ว" style="width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background-color: transparent; display: inline-block; margin-top: 5px;"></span>`;
+    const bgStyle = isUnread ? 'background: #fff5f5; border-color: #fecaca;' : 'background: #ffffff; border-color: #e5e7eb;';
+    const statusBadge = isUnread
+      ? `<span style="font-size: 11px; font-weight: 700; color: #dc2626;">ยังไม่อ่าน</span>`
+      : `<span style="font-size: 11px; color: #9ca3af;">อ่านแล้ว</span>`;
+
+    return `
+      <div onclick="markNotificationRead('${escapeHtml(n.id)}')" style="cursor: pointer; display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px; border: 1px solid; ${bgStyle} transition: background 0.15s;">
+        ${dotHtml}
+        <div style="flex: 1; min-width: 0;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px;">
+            <strong style="font-size: 14px; color: var(--text-dark);">${escapeHtml(n.title || 'แจ้งเตือน')}</strong>
+            ${statusBadge}
+          </div>
+          <div style="font-size: 13px; color: var(--text-medium); line-height: 1.45;">${escapeHtml(n.body || '')}</div>
+          <div style="font-size: 11px; color: var(--text-light); margin-top: 6px;">
+            <i class="fa-regular fa-clock"></i> ${escapeHtml(formatNotifyTime(n.created_at))}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function loadNotifications() {
+  if (!state.authToken) return;
+  try {
+    const res = await authFetch('/api/notifications?t=' + Date.now());
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.success) {
+      _notifyItems = Array.isArray(data.notifications) ? data.notifications : [];
+      const unread = Number(data.unread_count || 0);
+      updateAppAndNavBadges(unread);
+      renderNotificationsUI();
+    }
+  } catch (e) {}
+}
+
+async function markNotificationRead(id) {
+  if (!id || !state.authToken) return;
+  const target = _notifyItems.find(n => n.id === id);
+  if (target && Number(target.is_read || 0) === 0) {
+    target.is_read = 1;
+    const unread = _notifyItems.filter(n => Number(n.is_read || 0) === 0).length;
+    updateAppAndNavBadges(unread);
+    renderNotificationsUI();
+    try {
+      await authFetch('/api/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'read_one', id })
+      });
+    } catch (e) {}
+  }
+}
+
+async function markAllNotificationsRead() {
+  if (!state.authToken) return;
+  try {
+    const res = await authFetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'read_all' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      _notifyItems = [];
+      updateAppAndNavBadges(0);
+      renderNotificationsUI();
+      alert('อ่านทั้งหมด สำเร็จ');
+    } else {
+      alert((data && data.error) || 'ไม่สามารถทำรายการได้ กรุณาลองใหม่อีกครั้ง');
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการเชื่อมต่อ: ' + (err.message || err));
+  }
+}
+
+function startNotificationPolling() {
+  stopNotificationPolling();
+  loadNotifications();
+  _notifyPollTimer = setInterval(loadNotifications, 25000);
+}
+
+function stopNotificationPolling() {
+  if (_notifyPollTimer) {
+    clearInterval(_notifyPollTimer);
+    _notifyPollTimer = null;
+  }
+}
+
 // Clock logic for Admin Screen
 setInterval(() => {
   const clockEl = document.getElementById('admin-live-time');
@@ -893,6 +1051,9 @@ async function verifyOtp() {
 
 function logout() {
   stopOtpPolling();
+  stopNotificationPolling();
+  _notifyItems = [];
+  updateAppAndNavBadges(0);
   state.currentUser = null;
   state.userRole = null;
   state.authToken = '';
@@ -944,6 +1105,7 @@ function enterCustomerPortal() {
   // Load defaults
   switchCustomerTab('home', document.querySelector('.bottom-nav .nav-item'));
   syncPushSubscriptionForCurrentUser();
+  startNotificationPolling();
 }
 
 function switchCustomerTab(tabName, navItem) {
@@ -969,6 +1131,8 @@ function switchCustomerTab(tabName, navItem) {
   } else if (tabName === 'pay') {
     renderCustomerPayInterest();
     applyBankSettingsToUI();
+  } else if (tabName === 'notify') {
+    loadNotifications();
   }
 }
 
@@ -1885,6 +2049,7 @@ async function enterAdminPortal() {
   // Switch to default admin view (dashboard)
   switchAdminScreen('dash', document.querySelector('.admin-nav-item'));
   syncPushSubscriptionForCurrentUser();
+  startNotificationPolling();
 }
 
 function switchAdminScreen(screenName, navItem) {
@@ -1922,6 +2087,7 @@ function switchAdminScreen(screenName, navItem) {
     backup: 'สำรองข้อมูลความปลอดภัยขึ้น Cloud (Cloudflare)',
     users: 'จัดการแฟ้มข้อมูลผู้ดูแลระบบ (User)',
     settings: 'ตั้งค่าการทำงานและฐานข้อมูลระบบ',
+    notify: 'แจ้งเตือน',
     help: 'คู่มือระบบจัดการสำหรับผู้ดูแลระบบ'
   };
   document.getElementById('admin-view-title').innerText = titleMap[screenName] || 'Admin Portal';
@@ -1970,6 +2136,8 @@ function switchAdminScreen(screenName, navItem) {
     renderSyncHistory();
   } else if (screenName === 'backup') {
     renderBackupHistory();
+  } else if (screenName === 'notify') {
+    loadNotifications();
   }
   updateSystemVersionDisplay();
 }

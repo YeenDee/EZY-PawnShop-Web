@@ -33,15 +33,23 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const badgeCount = Number(payload.unread_count || 1);
+  const badgeTask = (self.navigator && typeof self.navigator.setAppBadge === 'function')
+    ? self.navigator.setAppBadge(badgeCount > 0 ? badgeCount : 1).catch(() => {})
+    : Promise.resolve();
+
   event.waitUntil(
-    self.registration.showNotification(payload.title || 'EZY Pawnshop 2006', {
-      body: payload.body || '',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: payload.tag || 'ezy-pawnshop-notify',
-      renotify: true,
-      data: { url: payload.url || '/' }
-    })
+    Promise.all([
+      badgeTask,
+      self.registration.showNotification(payload.title || 'EZY Pawnshop 2006', {
+        body: payload.body || '',
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: payload.tag || 'ezy-pawnshop-notify',
+        renotify: true,
+        data: { url: payload.url || '/' }
+      })
+    ])
   );
 });
 

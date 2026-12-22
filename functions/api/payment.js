@@ -7,6 +7,7 @@
  */
 
 import { sendPushToAdmins, sendPushToCustomer } from './push.js';
+import { createNotification } from './notifications.js';
 
 const ALLOWED_ORIGINS = [
   'https://ezy-pawnshop2006.rainbow-ocean.site',
@@ -373,11 +374,19 @@ export async function onRequest(context) {
               const bodyText = custName
                 ? `${custName} ส่งสลิปเลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)`
                 : `มีสลิปชำระดอกเบี้ยใหม่ เลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)`;
+              const unreadCount = await createNotification(env, {
+                role: 'admin',
+                userKey: 'ALL',
+                title: 'มีหลักฐานสลิปชำระเงินใหม่',
+                body: bodyText,
+                billNo: mainBillNo
+              });
               await sendPushToAdmins(env, {
                 title: 'มีหลักฐานสลิปชำระเงินใหม่',
                 body: bodyText,
                 url: '/',
-                tag: `slip-${mainBillNo}`
+                tag: `slip-${mainBillNo}`,
+                unread_count: unreadCount
               });
             } else {
               // แอดมินอนุมัติ (เฉพาะสถานะ '2') → แจ้งเตือนเฉพาะลูกค้ารายนั้นๆ
@@ -437,11 +446,20 @@ export async function onRequest(context) {
                   const bodyText = billList
                     ? `รายการชำระดอกเบี้ยเลขที่ ${billList} (${grp.count} ตั๋ว) ได้รับการอนุมัติแล้ว`
                     : `รายการชำระดอกเบี้ยของท่าน (${grp.count} ตั๋ว) ได้รับการอนุมัติแล้ว`;
+                  const unreadCount = await createNotification(env, {
+                    role: 'customer',
+                    userKey: grp.keys[0] || '',
+                    custCode: grp.keys[1] || '',
+                    title: 'อนุมัติการชำระดอกเบี้ยแล้ว',
+                    body: bodyText,
+                    billNo: Array.from(grp.bills)[0] || ''
+                  });
                   await sendPushToCustomer(env, grp.keys, {
                     title: 'อนุมัติการชำระดอกเบี้ยแล้ว',
                     body: bodyText,
                     url: '/',
-                    tag: `approve-${Array.from(grp.bills)[0] || Date.now()}`
+                    tag: `approve-${Array.from(grp.bills)[0] || Date.now()}`,
+                    unread_count: unreadCount
                   });
                 }
               }
