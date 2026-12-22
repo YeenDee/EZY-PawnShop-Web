@@ -363,17 +363,77 @@ export async function onRequest(context) {
 
       const mainSlipUrl = slipUrls[mainBillNo] || '';
 
-      // ส่งการแจ้งเตือน Web Push (ไม่ให้ error ของ push กระทบการบันทึกหลัก)
+      // ส่งการแจ้งเตือน Web Push และบันทึกแจ้งเตือนในระบบ (ไม่ให้ error กระทบการบันทึกหลัก)
       if (!d1Error && env.DB) {
+        const formatTicketDetailLine = (row) => {
+          if (!row) return '';
+          const bookNo = String(row.book_no || row.BookNo || '').trim();
+          const docNo = String(row.doc_no || row.DocNo || '').trim();
+          const model = String(row.model || row.Model || '').trim();
+          const rawAmt = row.asstotal !== undefined && row.asstotal !== null && row.asstotal !== ''
+            ? row.asstotal
+            : (row.AssTotal !== undefined && row.AssTotal !== null && row.AssTotal !== '' ? row.AssTotal : '');
+          const numAmt = Number(String(rawAmt).replace(/,/g, ''));
+          const amtText = rawAmt !== '' && !Number.isNaN(numAmt)
+            ? `${numAmt.toLocaleString('en-US')} บาท`
+            : '';
+          const parts = [];
+          if (bookNo) parts.push(`เล่มที่ ${bookNo}`);
+          if (docNo) parts.push(`เลขที่ ${docNo}`);
+          if (model) parts.push(model);
+          if (amtText) parts.push(amtText);
+          return parts.join(' ');
+        };
+
+        const lookupTicketInfo = async (item) => {
+          const sysId = String(item.SystemID || item.system_id || '').trim();
+          const budYr = String(item.BudYear || item.bud_year || '').trim();
+          const bookNo = String(item.BookNo || item.book_no || '').trim();
+          const docNo = String(item.DocNo || item.doc_no || '').trim();
+          let row = null;
+          if (docNo) {
+            try {
+              row = await env.DB.prepare(
+                `SELECT id, cust_code, book_no, doc_no, model, asstotal
+                 FROM tickets
+                 WHERE system_id = ? AND bud_year = ? AND book_no = ? AND doc_no = ?
+                 LIMIT 1`
+              ).bind(sysId, budYr, bookNo, docNo).first();
+            } catch (e) {}
+          }
+          return {
+            id: (row && row.id) || item.Id || item.id || '',
+            cust_code: (row && row.cust_code) || item.CustCode || item.cust_code || '',
+            book_no: (row && row.book_no) || bookNo,
+            doc_no: (row && row.doc_no) || docNo,
+            model: (row && row.model) || item.Model || item.model || '',
+            asstotal: (row && row.asstotal !== undefined && row.asstotal !== null && row.asstotal !== '')
+              ? row.asstotal
+              : (item.AssTotal !== undefined ? item.AssTotal : (item.asstotal !== undefined ? item.asstotal : ''))
+          };
+        };
+
         const pushTask = (async () => {
           try {
             if (!isAdmin) {
               // ลูกค้าส่งสลิปชำระเงินใหม่ (สถานะ 9) → แจ้งเตือนแอดมินทุกคนทุก Level ที่เปิดแจ้งเตือนไว้
               const custName = String(authUser.name || '').trim();
-              const ticketCount = tickets.length || payments.length;
+              const sourceList = tickets.length > 0 ? tickets : payments;
+              const ticketCount = sourceList.length;
+              const detailLines = [];
+              const seenKeys = new Set();
+              for (const item of sourceList) {
+                const k = `${item.SystemID || item.system_id || ''}|${item.BudYear || item.bud_year || ''}|${item.BookNo || item.book_no || ''}|${item.DocNo || item.doc_no || ''}`;
+                if (seenKeys.has(k)) continue;
+                seenKeys.add(k);
+                const info = await lookupTicketInfo(item);
+                const line = formatTicketDetailLine(info);
+                if (line) detailLines.push(line);
+              }
+              const detailSuffix = detailLines.length > 0 ? ` ${detailLines.join(', ')}` : '';
               const bodyText = custName
-                ? `${custName} ส่งสลิปเลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)`
-                : `มีสลิปชำระดอกเบี้ยใหม่ เลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)`;
+                ? `${custName} ส่งสลิปเลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)${detailSuffix}`
+                : `มีสลิปชำระดอกเบี้ยใหม่ เลขที่ ${mainBillNo} (${ticketCount} ตั๋ว)${detailSuffix}`;
               const unreadCount = await createNotification(env, {
                 role: 'admin',
                 userKey: 'ALL',
@@ -404,48 +464,48 @@ export async function onRequest(context) {
                   const pid = String(p.Id || p.id || '').trim();
                   if (pid) keys.add(pid);
 
-                  // ค้นหา id / cust_code เพิ่มเติมจาก D1 เผื่อกรณีฝั่งแอดมินไม่ได้ส่งครบ
-                  try {
-                    if (bno) {
+                  const ticketInfo = await lookupTicketInfo(p);
+                  if (ticketInfo.id) keys.add(String(ticketInfo.id).trim());
+                  if (ticketInfo.cust_code) keys.add(String(ticketInfo.cust_code).trim());
+
+                  // ค้นหา id / cust_code เพิ่มเติมจาก D1 ด้วย bill_no เผื่อยังหาไม่เจอ
+                  if (keys.size === 0 && bno) {
+                    try {
                       const row = await env.DB.prepare(
-                        `SELECT t.id, t.cust_code FROM tickets t WHERE t.bill_no = ? LIMIT 1`
+                        `SELECT t.id, t.cust_code, t.book_no, t.doc_no, t.model, t.asstotal FROM tickets t WHERE t.bill_no = ? LIMIT 1`
                       ).bind(bno).first();
                       if (row) {
                         if (row.id) keys.add(String(row.id).trim());
                         if (row.cust_code) keys.add(String(row.cust_code).trim());
+                        if (!ticketInfo.book_no && row.book_no) ticketInfo.book_no = row.book_no;
+                        if (!ticketInfo.doc_no && row.doc_no) ticketInfo.doc_no = row.doc_no;
+                        if (!ticketInfo.model && row.model) ticketInfo.model = row.model;
+                        if (!ticketInfo.asstotal && row.asstotal) ticketInfo.asstotal = row.asstotal;
                       }
-                    }
-                    if (keys.size === 0 && (p.DocNo || p.doc_no)) {
-                      const row = await env.DB.prepare(
-                        `SELECT id, cust_code FROM tickets WHERE system_id = ? AND bud_year = ? AND book_no = ? AND doc_no = ? LIMIT 1`
-                      ).bind(
-                        String(p.SystemID || p.system_id || ''),
-                        String(p.BudYear || p.bud_year || ''),
-                        String(p.BookNo || p.book_no || ''),
-                        String(p.DocNo || p.doc_no || '')
-                      ).first();
-                      if (row) {
-                        if (row.id) keys.add(String(row.id).trim());
-                        if (row.cust_code) keys.add(String(row.cust_code).trim());
-                      }
-                    }
-                  } catch (lookupErr) {}
+                    } catch (lookupErr) {}
+                  }
 
                   const groupKey = Array.from(keys).sort().join('|');
                   if (!groupKey) continue;
                   if (!customerGroups.has(groupKey)) {
-                    customerGroups.set(groupKey, { keys: Array.from(keys), bills: new Set(), count: 0 });
+                    customerGroups.set(groupKey, { keys: Array.from(keys), bills: new Set(), details: [], seenDetail: new Set(), count: 0 });
                   }
                   const grp = customerGroups.get(groupKey);
                   if (bno) grp.bills.add(bno);
+                  const dLine = formatTicketDetailLine(ticketInfo);
+                  if (dLine && !grp.seenDetail.has(dLine)) {
+                    grp.seenDetail.add(dLine);
+                    grp.details.push(dLine);
+                  }
                   grp.count += 1;
                 }
 
                 for (const grp of customerGroups.values()) {
                   const billList = Array.from(grp.bills).slice(0, 2).join(', ');
+                  const detailSuffix = grp.details.length > 0 ? ` ${grp.details.join(', ')}` : '';
                   const bodyText = billList
-                    ? `รายการชำระดอกเบี้ยเลขที่ ${billList} (${grp.count} ตั๋ว) ได้รับการอนุมัติแล้ว`
-                    : `รายการชำระดอกเบี้ยของท่าน (${grp.count} ตั๋ว) ได้รับการอนุมัติแล้ว`;
+                    ? `รายการชำระดอกเบี้ยเลขที่ ${billList} (${grp.count} ตั๋ว)${detailSuffix} ได้รับการอนุมัติแล้ว`
+                    : `รายการชำระดอกเบี้ยของท่าน (${grp.count} ตั๋ว)${detailSuffix} ได้รับการอนุมัติแล้ว`;
                   const unreadCount = await createNotification(env, {
                     role: 'customer',
                     userKey: grp.keys[0] || '',
