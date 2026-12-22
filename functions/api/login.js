@@ -15,9 +15,11 @@ const DEFAULT_LINE_WEBHOOK_URL = 'https://ezy-pawnshop2006.rainbow-ocean.site/ap
 
 function getCorsHeaders(request) {
   const origin = request.headers.get('Origin') || '';
-  const allowOrigin = ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.ezy-pawnshop-web.pages.dev')
+  let reqOrigin = '';
+  try { reqOrigin = new URL(request.url).origin; } catch (e) {}
+  const allowOrigin = (origin && (origin === reqOrigin || ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.pages.dev')))
     ? origin
-    : ALLOWED_ORIGINS[0];
+    : (reqOrigin || ALLOWED_ORIGINS[0]);
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -395,7 +397,10 @@ export async function onRequest(context) {
 
           const { lineRequired, lineOaId, lineWebhookUrl, lineToken } = await getLineSettings(env);
 
+          let reqHost = 'ezy-pawnshop2006.rainbow-ocean.site';
+          try { reqHost = new URL(request.url).host; } catch (e) {}
           const isLocalWebhook = !lineWebhookUrl ||
+            lineWebhookUrl.includes(reqHost) ||
             lineWebhookUrl.includes('ezy-pawnshop2006.rainbow-ocean.site') ||
             lineWebhookUrl.includes('/api/line-webhook') ||
             lineWebhookUrl.includes('/line/webhook');

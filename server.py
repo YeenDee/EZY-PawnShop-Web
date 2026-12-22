@@ -101,9 +101,36 @@ def get_auth_secret():
             pass
     return (os.environ.get('CF_AUTH_SECRET', '') or os.environ.get('AUTH_SECRET', '')).strip()
 
+def get_cloud_url():
+    """อ่าน Cloud URL ของร้านจาก option.ini [cloudflare] cloud_url หรือ Environment Variable"""
+    ini_path = os.path.join(DIRECTORY, 'option.ini')
+    if os.path.exists(ini_path):
+        try:
+            cfg = configparser.ConfigParser()
+            cfg.read(ini_path, encoding='utf-8')
+            u = cfg.get('cloudflare', 'cloud_url', fallback='').strip().rstrip('/')
+            if u:
+                return u
+        except Exception:
+            pass
+    env_u = os.environ.get('CF_CLOUD_URL', '').strip().rstrip('/')
+    return env_u or 'https://ezy-pawnshop2006.rainbow-ocean.site'
+
+def _is_allowed_origin(origin):
+    if not origin:
+        return True
+    orig_low = origin.lower().rstrip('/')
+    cloud_orig = get_cloud_url().lower().rstrip('/')
+    if orig_low == cloud_orig:
+        return True
+    if origin in ALLOWED_ORIGINS or orig_low in {o.lower() for o in ALLOWED_ORIGINS}:
+        return True
+    if orig_low.endswith('.pages.dev'):
+        return True
+    return False
+
 _VERIFIED_TOKENS = {}
 _VERIFIED_TOKENS_LOCK = threading.Lock()
-_CLOUD_VERIFY_URL = 'https://ezy-pawnshop2006.rainbow-ocean.site/api/backups'
 
 def _verify_admin_bearer_token(token):
     """ตรวจสอบ Bearer Token ของ Admin พร้อมตรวจลายเซ็น (HMAC หรือยืนยันกับ Cloudflare)"""
@@ -140,7 +167,7 @@ def _verify_admin_bearer_token(token):
     # 3. ยืนยันลายเซ็นโทเค็นกับ Cloudflare API จริง (ป้องกันโทเค็นปลอม)
     try:
         req = urllib.request.Request(
-            _CLOUD_VERIFY_URL,
+            f"{get_cloud_url()}/api/backups",
             headers={
                 'Authorization': f'Bearer {token}',
                 'X-Requested-With': 'EZY-PawnShop',
@@ -181,13 +208,13 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
 
         # ตรวจสอบ Origin ถ้ามีแนบมา
         if origin:
-            if origin not in ALLOWED_ORIGINS and not origin.endswith('.ezy-pawnshop-web.pages.dev'):
+            if not _is_allowed_origin(origin):
                 return False
         elif referer:
             try:
                 ref_p = urlparse(referer)
                 ref_origin = f"{ref_p.scheme}://{ref_p.netloc}"
-                if ref_origin not in ALLOWED_ORIGINS and not ref_origin.endswith('.ezy-pawnshop-web.pages.dev'):
+                if not _is_allowed_origin(ref_origin):
                     return False
             except Exception:
                 return False
@@ -336,6 +363,7 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
                     db_sync.MYSQL_PASSWORD = db_sync._MYSQL_CFG['password']
                     db_sync.MYSQL_DB       = db_sync._MYSQL_CFG['database']
                     db_sync.CF_SYNC_SECRET = db_sync._CF_CFG.get('sync_secret', '')
+                    db_sync.CF_CLOUD_URL   = db_sync._CF_CFG.get('cloud_url', 'https://EZY-Pawnshop2006.rainbow-ocean.site')
                 except Exception:
                     pass
 
@@ -426,7 +454,7 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         origin = self.headers.get('Origin', '')
-        allow_origin = origin if (origin in ALLOWED_ORIGINS or origin.endswith('.ezy-pawnshop-web.pages.dev')) else 'http://localhost:8000'
+        allow_origin = origin if (origin and _is_allowed_origin(origin)) else 'http://localhost:8000'
         self.send_header('Access-Control-Allow-Origin', allow_origin)
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'X-Requested-With, Content-Type, Authorization, X-Sync-Secret')

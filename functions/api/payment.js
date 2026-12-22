@@ -18,9 +18,11 @@ const ALLOWED_ORIGINS = [
 
 function getCorsHeaders(request) {
   const origin = request.headers.get('Origin') || '';
-  const allowOrigin = ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.ezy-pawnshop-web.pages.dev')
+  let reqOrigin = '';
+  try { reqOrigin = new URL(request.url).origin; } catch (e) {}
+  const allowOrigin = (origin && (origin === reqOrigin || ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.pages.dev')))
     ? origin
-    : ALLOWED_ORIGINS[0];
+    : (reqOrigin || ALLOWED_ORIGINS[0]);
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',

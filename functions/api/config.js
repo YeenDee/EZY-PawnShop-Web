@@ -28,9 +28,11 @@ const ALLOWED_CONFIG_KEYS = new Set([
 
 function getCorsHeaders(request) {
   const origin = request.headers.get('Origin') || '';
-  const allowOrigin = ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.ezy-pawnshop-web.pages.dev')
+  let reqOrigin = '';
+  try { reqOrigin = new URL(request.url).origin; } catch (e) {}
+  const allowOrigin = (origin && (origin === reqOrigin || ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.pages.dev')))
     ? origin
-    : ALLOWED_ORIGINS[0];
+    : (reqOrigin || ALLOWED_ORIGINS[0]);
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -142,7 +144,9 @@ export async function onRequest(context) {
 
         config.line_enabled = Boolean(lineTokenVal);
         if (!config.line_webhook_url) {
-          config.line_webhook_url = 'https://ezy-pawnshop2006.rainbow-ocean.site/api/line-webhook';
+          let reqOrigin = 'https://ezy-pawnshop2006.rainbow-ocean.site';
+          try { reqOrigin = new URL(request.url).origin; } catch (e) {}
+          config.line_webhook_url = `${reqOrigin}/api/line-webhook`;
         }
         if (!config.line_forward_webhook_url) {
           config.line_forward_webhook_url = 'https://expsoon.rainbow-ocean.site/line/webhook';

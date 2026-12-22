@@ -23,7 +23,13 @@ export async function onRequest(context) {
   if (referer) {
     try {
       const refUrl = new URL(referer);
-      const isAllowed = ALLOWED_REFERER_HOSTS.some(h => refUrl.host === h || refUrl.host.endsWith('.ezy-pawnshop-web.pages.dev'));
+      const reqHost = new URL(request.url).host;
+      const customDomain = String((env && env.CUSTOM_DOMAIN) || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      const isAllowed =
+        refUrl.host === reqHost ||
+        (customDomain && refUrl.host.toLowerCase() === customDomain.toLowerCase()) ||
+        ALLOWED_REFERER_HOSTS.some(h => refUrl.host === h) ||
+        refUrl.host.endsWith('.pages.dev');
       if (!isAllowed) {
         return new Response('Forbidden: Invalid Referer', { status: 403 });
       }

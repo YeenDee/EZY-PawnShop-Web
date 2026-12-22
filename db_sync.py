@@ -117,11 +117,17 @@ def _load_config():
         os.environ.get('CF_SYNC_SECRET', '').strip() or
         '9f4a8c2e7b1d6f3a5c8e0b2d4f6a8c1e3b5d7f9a2c4e6b8d0f1a3c5e7b9d2f4a'
     )
+    cloud_url = (
+        cfg.get('cloudflare', 'cloud_url', fallback='').strip().rstrip('/') or
+        os.environ.get('CF_CLOUD_URL', '').strip().rstrip('/') or
+        'https://EZY-Pawnshop2006.rainbow-ocean.site'
+    )
     cf = {
         'account_id':   cfg.get('cloudflare', 'account_id',   fallback='').strip(),
         'api_token':    cf_token,
         'kv_namespace': cfg.get('cloudflare', 'kv_namespace', fallback='').strip(),
         'sync_secret':  sync_secret,
+        'cloud_url':    cloud_url,
     }
 
     return mysql, cf
@@ -139,6 +145,7 @@ CF_ACCOUNT_ID   = _CF_CFG['account_id']
 CF_API_TOKEN    = _CF_CFG['api_token']
 CF_KV_NAMESPACE = _CF_CFG['kv_namespace']
 CF_SYNC_SECRET  = _CF_CFG['sync_secret']
+CF_CLOUD_URL    = _CF_CFG['cloud_url']
 CF_R2_ENDPOINT  = f'https://{CF_ACCOUNT_ID}.r2.cloudflarestorage.com'
 CF_R2_BUCKET    = 'ezy-pawnshop-backups'
 
@@ -158,10 +165,9 @@ LOCAL_BACKUP_DIR = (
 
 def fetch_cloud_config():
     """ดึงการตั้งค่าจาก Cloudflare D1 /api/config เพื่อไม่ให้ค่า bank_acc_name, bank_name ถูก hardcode ทับ"""
-    endpoints = [
-        "https://EZY-Pawnshop2006.rainbow-ocean.site/api/config",
-        "https://ezy-pawnshop-web.pages.dev/api/config"
-    ]
+    endpoints = [f"{CF_CLOUD_URL}/api/config"]
+    if 'ezy-pawnshop2006.rainbow-ocean.site' in CF_CLOUD_URL.lower():
+        endpoints.append("https://ezy-pawnshop-web.pages.dev/api/config")
     for url in endpoints:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "EZY-PawnShop-Sync/1.0"})
@@ -276,10 +282,9 @@ def upload_chunked_to_pages(customers_data, tickets_data, payments_data=None, cl
         payments_data = []
         
     CHUNK_SIZE = 100
-    endpoints = [
-        "https://EZY-Pawnshop2006.rainbow-ocean.site/api/sync",
-        "https://ezy-pawnshop-web.pages.dev/api/sync"
-    ]
+    endpoints = [f"{CF_CLOUD_URL}/api/sync"]
+    if 'ezy-pawnshop2006.rainbow-ocean.site' in CF_CLOUD_URL.lower():
+        endpoints.append("https://ezy-pawnshop-web.pages.dev/api/sync")
     
     # เลือก endpoint ที่ใช้งานได้
     working_ep = None
@@ -644,10 +649,9 @@ def upload_to_cloudflare_r2(filename, filepath):
     """Uploads daily zip backup file to Cloudflare R2 Storage Bucket via Pages Function API."""
     print(f"[*] กำลังส่งไฟล์สำรองข้อมูล {filename} ไปยัง Cloudflare R2 Storage Bucket ({CF_R2_BUCKET})...")
     
-    endpoints = [
-        f"https://EZY-Pawnshop2006.rainbow-ocean.site/api/backup/{filename}",
-        f"https://ezy-pawnshop-web.pages.dev/api/backup/{filename}"
-    ]
+    endpoints = [f"{CF_CLOUD_URL}/api/backup/{filename}"]
+    if 'ezy-pawnshop2006.rainbow-ocean.site' in CF_CLOUD_URL.lower():
+        endpoints.append(f"https://ezy-pawnshop-web.pages.dev/api/backup/{filename}")
     
     try:
         with open(filepath, 'rb') as f:
